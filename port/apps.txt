@@ -1,0 +1,8 @@
+# build name | program on the disc | where its code and its translation go
+kidpix|/Source/Kid Pix|work|gen
+studio|/Source/Stamps+/Kid Pix Studio|work/apps/studio|gen/studio
+wackytv|/Source/WackyTV™|work/apps/wackytv|gen/wackytv
+slideshow|/Source/SlideShow|work/apps/slideshow|gen/slideshow
+puppets|/Source/Digital Puppets|work/apps/puppets|gen/puppets
+moopies|/Source/Moopies|work/apps/moopies|gen/moopies
+stampimator|/Source/Stampimator|work/apps/stampimator|gen/stampimator

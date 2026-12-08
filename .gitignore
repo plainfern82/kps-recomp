@@ -1,0 +1,25 @@
+# Allow-list: ignore everything, then name what is ours. The disc images, anything
+# extracted or translated from them (work/, gen/, build/, the app and its icon),
+# screenshots and the saved pictures must never be committed.
+*
+!.gitignore
+!README.md
+!patches/
+!patches/macrecomp.patch
+!port/
+!port/apps.txt
+!port/build.sh
+!port/make-app.sh
+!port/check.sh
+!port/monkey.sh
+!port/monkey.py
+!port/src/
+!port/src/*.c
+!port/src/*.h
+!port/src/*.m
+!port/src/*.inc
+!port/src/*.py
+!port/src/Info.plist
+!port/tests/
+!port/tests/*.sh
+!port/tests/*.py

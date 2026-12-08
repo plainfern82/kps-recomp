@@ -1,0 +1,7 @@
+/* host.h - what stays alive while the Studio's programs come and go: one
+ * process, one window. Each program is a library loaded into it. */
+#include <setjmp.h>
+typedef struct { jmp_buf back; char next[32]; void *win, *ren; } KPHost;
+extern KPHost *kp_host;          /* in each program */
+void plat_handoff(void);         /* cplat.c: let go of the program's own parts of the window */
+void csound_shutdown(void);      /* csound.c: stop the audio thread before the program is unloaded */
