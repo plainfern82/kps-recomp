@@ -16,8 +16,10 @@
 #include <dirent.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#ifndef _WIN32
+#ifdef __APPLE__
 #include <sys/clonefile.h>
+#elif !defined(_WIN32)
+static inline int clonefile(const char *from, const char *to, int flags){ (void)from; (void)to; (void)flags; return -1; }   /* callers fall back to a link */
 #endif
 #include "host.h"
 void plat_reset_input(void);
