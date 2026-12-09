@@ -76,8 +76,10 @@ void native_menu_set(const NMenu *all, int count){
 
 static void SDLCALL hook(void *u, void *hwnd, unsigned int msg, Uint64 wp, Sint64 lp){
     (void)u; (void)hwnd;
+    if(msg == WM_COMMAND) fprintf(stderr, "[winmenu] WM_COMMAND id %d (lparam %lld, notify %d)\n", LOWORD(wp), (long long)lp, HIWORD(wp));
     if(msg != WM_COMMAND || lp || HIWORD(wp)) return;
     int id = LOWORD(wp);
+    if(id == 99) fprintf(stderr, "[winmenu] quit\n"); else if(id >= 100 && id - 100 < ncmd) fprintf(stderr, "[winmenu] pick %d\n", id - 100);
     if(id == 99){ if(on_quit) on_quit(); }
     else if(id >= 100 && id - 100 < ncmd && on_pick) on_pick(choices[id - 100]);
 }
@@ -128,6 +130,7 @@ static void under_line(HWND w){                                  /* the 1 pixel 
     HDC dc = GetWindowDC(w); FillRect(dc, &r, bar_brush); ReleaseDC(w, dc);
 }
 static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp){
+    if(msg == WM_ENTERMENULOOP || msg == WM_EXITMENULOOP || msg == WM_INITMENUPOPUP) fprintf(stderr, "[winmenu] msg 0x%x\n", msg);
     if(msg == WM_SETTINGCHANGE && lp && !wcscmp((const wchar_t *)lp, L"ImmersiveColorSet")) apply_theme();
     if(dark){
         if(msg == 0x91){                                         /* WM_UAHDRAWMENU */
