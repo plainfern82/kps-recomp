@@ -6,6 +6,10 @@ colour Toolbox layer (`port/src`) over SDL2, with AppKit or Win32 menus and boxe
 
 **No game files are here, and none may be added.** You need your own disc.
 
+**We give no instructions on how to obtain one.** This project does not say where to find the disc or a copy of
+it, does not link to one, and will not answer questions about it. If you do not already have the disc, this
+project is not for you.
+
 ## Build on macOS
 You need a Mac with Apple Silicon, the command line tools, and Homebrew's `sdl2`,
 `pkg-config` and `ffmpeg`. Then, with your own disc image:

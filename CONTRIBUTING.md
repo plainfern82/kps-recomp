@@ -10,6 +10,10 @@ artwork beyond what a bug report needs. The tool ships; its output is made on ea
 own disc. `.gitignore` is an allow-list (everything is ignored unless named), and `port/check_content.py`
 refuses the rest in CI, in history and before each commit.
 
+**No help finding the disc.** Do not ask here where to get it, and do not offer, link or describe a place to get
+it or anything from it, in an issue, a pull request, a comment or a commit. Such posts are removed, and repeating
+it gets you blocked. Questions about building from a disc you already own are welcome.
+
 ## Branches
 
 - **`dev`** is where work lands. Open pull requests against it, one topic each.
