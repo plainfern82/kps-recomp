@@ -88,7 +88,7 @@ PY
 
 # printing makes a page picture
 run "3 down 20 120; 3.2 up; 3.6 down 100 100; 4 move 400 300; 4.3 up; 5 cmd p; 6.5 down 417 214; 6.7 up; 10 quit"
-ok "$(ls "$T/printed" 2>/dev/null | grep -c 'png$\|bmp$')" "print makes a page"
+ok "$(ls "$T/printed" 2>/dev/null | grep -Ec '(png|bmp)$')" "print makes a page"
 
 # an edited stamp is still edited on the next launch
 run "3 down 20 240; 3.2 up; 4 cmd e; 6 down 160 340; 6.3 move 260 340; 6.6 move 370 340; 6.8 up; 8 down 470 294; 8.2 up; 11 quit"
