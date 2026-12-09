@@ -11,7 +11,16 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 MR = os.environ.get("KPS_MACRECOMP", os.path.join(HERE, "..", "..", "tools", "macrecomp"))
 sys.path.insert(0, os.path.join(MR, "tools"))
-import lift68k  # noqa: E402
+try:
+    import lift68k  # noqa: E402
+except ImportError as why:      # capstone missing, or the converter not checked out yet
+    lift68k = None
+    WHY = f"cannot import the converter ({why}); run setup.py, or pip install capstone==5.0.9"
+
+
+def setUpModule():
+    if lift68k is None:
+        raise unittest.SkipTest(WHY)
 
 
 def words(*w):
