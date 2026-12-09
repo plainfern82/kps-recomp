@@ -82,11 +82,80 @@ static void SDLCALL hook(void *u, void *hwnd, unsigned int msg, Uint64 wp, Sint6
     else if(id >= 100 && id - 100 < ncmd && on_pick) on_pick(choices[id - 100]);
 }
 
+/* ---- follow the system's light or dark setting ----
+ * Windows draws menus light whatever the setting; there is no supported switch.
+ * The popups follow once the application allows dark mode (uxtheme, by ordinal);
+ * the bar is painted by hand through the messages Explorer's own windows use. */
+static int dark;
+static WNDPROC sdl_proc;
+static HBRUSH bar_brush, hot_brush;
+static int system_is_dark(void){
+    DWORD v = 1, n = sizeof v;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &v, &n);
+    return v == 0;
+}
+static void apply_theme(void){
+    static HMODULE ux, dwm;
+    if(!ux) ux = LoadLibraryW(L"uxtheme.dll");
+    if(!dwm) dwm = LoadLibraryW(L"dwmapi.dll");
+    dark = system_is_dark();
+    if(ux){
+        void (WINAPI *mode)(int) = (void (WINAPI *)(int))GetProcAddress(ux, MAKEINTRESOURCEA(135));   /* SetPreferredAppMode */
+        void (WINAPI *flush)(void) = (void (WINAPI *)(void))GetProcAddress(ux, MAKEINTRESOURCEA(136)); /* FlushMenuThemes */
+        BOOL (WINAPI *allow)(HWND, BOOL) = (BOOL (WINAPI *)(HWND, BOOL))GetProcAddress(ux, MAKEINTRESOURCEA(133));
+        if(mode) mode(1);                                         /* AllowDark: follow the system */
+        if(allow && window) allow(window, dark);
+        if(flush) flush();
+    }
+    if(dwm && window){
+        HRESULT (WINAPI *attr)(HWND, DWORD, const void *, DWORD) = (HRESULT (WINAPI *)(HWND, DWORD, const void *, DWORD))GetProcAddress(dwm, "DwmSetWindowAttribute");
+        BOOL on = dark; if(attr) attr(window, 20, &on, sizeof on);   /* dark title bar */
+    }
+    if(window){ DrawMenuBar(window); RedrawWindow(window, NULL, NULL, RDW_FRAME | RDW_INVALIDATE); }
+}
+
+typedef struct { HMENU hmenu; HDC hdc; DWORD flags; } UahMenu;
+typedef struct { DRAWITEMSTRUCT dis; UahMenu um; int position; } UahItem;
+
+static RECT bar_rect(HWND w){
+    MENUBARINFO mb = { sizeof mb }; RECT wr, r = { 0, 0, 0, 0 };
+    if(GetMenuBarInfo(w, OBJID_MENU, 0, &mb) && GetWindowRect(w, &wr)){ r = mb.rcBar; OffsetRect(&r, -wr.left, -wr.top); }
+    return r;
+}
+static void under_line(HWND w){                                  /* the 1 pixel Windows draws below the bar */
+    RECT r = bar_rect(w); r.top = r.bottom; r.bottom++;
+    HDC dc = GetWindowDC(w); FillRect(dc, &r, bar_brush); ReleaseDC(w, dc);
+}
+static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp){
+    if(msg == WM_SETTINGCHANGE && lp && !wcscmp((const wchar_t *)lp, L"ImmersiveColorSet")) apply_theme();
+    if(dark){
+        if(msg == 0x91){                                         /* WM_UAHDRAWMENU */
+            UahMenu *m = (UahMenu *)lp; RECT r = bar_rect(w);
+            FillRect(m->hdc, &r, bar_brush); return 1;
+        }
+        if(msg == 0x92){                                         /* WM_UAHDRAWMENUITEM */
+            UahItem *it = (UahItem *)lp; wchar_t t[80] = L"";
+            GetMenuStringW(it->um.hmenu, it->position, t, 80, MF_BYPOSITION);
+            FillRect(it->um.hdc, &it->dis.rcItem, (it->dis.itemState & (ODS_HOTLIGHT | ODS_SELECTED)) ? hot_brush : bar_brush);
+            SetBkMode(it->um.hdc, TRANSPARENT); SetTextColor(it->um.hdc, RGB(255, 255, 255));
+            DrawTextW(it->um.hdc, t, -1, &it->dis.rcItem, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+            return 1;
+        }
+    }
+    LRESULT r = CallWindowProcW(sdl_proc, w, msg, wp, lp);
+    if(dark && (msg == WM_NCPAINT || msg == WM_NCACTIVATE)) under_line(w);
+    return r;
+}
+
 void native_window_ready(void *sdl_window){
     SDL_SysWMinfo info; SDL_VERSION(&info.version);
     if(!SDL_GetWindowWMInfo((SDL_Window *)sdl_window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return;
     window = info.info.win.window;
     SDL_SetWindowsMessageHook((SDL_WindowsMessageHook)hook, NULL);
+    if(!bar_brush){ bar_brush = CreateSolidBrush(RGB(43, 43, 43)); hot_brush = CreateSolidBrush(RGB(70, 70, 70)); }
+    if(!sdl_proc) sdl_proc = (WNDPROC)SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)proc);
+    apply_theme();
 }
 
 static void dump(HMENU m, int depth){
