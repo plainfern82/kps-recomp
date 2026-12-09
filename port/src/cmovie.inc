@@ -18,15 +18,32 @@ static char mov_path[600];                  /* chosen by OpenMovieFile */
 
 static Movie_ *mov_find(uint32_t h){ for(int i = 0; i < MAXMOV; i++) if(h && movs[i].h == h) return &movs[i]; return NULL; }
 
+#ifdef _WIN32
+#define QUOTE  "\""
+#define NOERR  "2>NUL"
+#define PIPE_R "rb"
+/* make-app.sh puts copies beside the programs; a plain build finds them on the PATH */
+static const char *ff_tool(const char *name){
+    static char p[64];
+    snprintf(p, sizeof p, "build/%s.exe", name);
+    if(access(p, 0)) return name;
+    snprintf(p, sizeof p, "build\\%s.exe", name);
+    return p;
+}
+#else
+#define QUOTE  "'"
+#define NOERR  "2>/dev/null"
+#define PIPE_R "r"
 static const char *ff_tool(const char *name){
     static char p[256];
     const char *dirs[] = { "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin" };
     for(int i = 0; i < 3; i++){ snprintf(p, sizeof p, "%s/%s", dirs[i], name); if(!access(p, X_OK)) return p; }
     return name;
 }
+#endif
 
 static uint8_t *slurp(const char *cmd, size_t *n){
-    FILE *f = popen(cmd, "r");
+    FILE *f = popen(cmd, PIPE_R);
     size_t cap = 1 << 20; uint8_t *b = malloc(cap); *n = 0;
     while(f){
         if(*n == cap) b = realloc(b, cap *= 2);
@@ -40,13 +57,13 @@ static uint8_t *slurp(const char *cmd, size_t *n){
 
 static int mov_load(Movie_ *m, const char *path){
     char cmd[1600]; size_t n;
-    if(strchr(path, '\'')) return 0;
-    snprintf(cmd, sizeof cmd, "'%s' -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 '%s' 2>/dev/null", ff_tool("ffprobe"), path);
+    if(strchr(path, QUOTE[0])) return 0;
+    snprintf(cmd, sizeof cmd, "%s -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 " QUOTE "%s" QUOTE " " NOERR, ff_tool("ffprobe"), path);
     uint8_t *o = slurp(cmd, &n); char dim[64] = "";
     memcpy(dim, o, n < 63 ? n : 63); free(o);
     if(sscanf(dim, "%d,%d", &m->w, &m->hgt) != 2 || m->w <= 0 || m->hgt <= 0 || m->w > 1024 || m->hgt > 1024) return 0;
 
-    snprintf(cmd, sizeof cmd, "'%s' -v error -i '%s' -an -vf fps=%d -f rawvideo -pix_fmt rgb24 - 2>/dev/null", ff_tool("ffmpeg"), path, MFPS);
+    snprintf(cmd, sizeof cmd, "%s -v error -i " QUOTE "%s" QUOTE " -an -vf fps=%d -f rawvideo -pix_fmt rgb24 - " NOERR, ff_tool("ffmpeg"), path, MFPS);
     uint8_t *rgb = slurp(cmd, &n);
     size_t fsz = (size_t)m->w * m->hgt;
     m->nframes = (int)(n / (fsz * 3));
@@ -60,7 +77,7 @@ static int mov_load(Movie_ *m, const char *path){
         m->frames[i] = m->cube[(rgb[3*i] >> 3) << 10 | (rgb[3*i+1] >> 3) << 5 | rgb[3*i+2] >> 3];
     free(rgb);
 
-    snprintf(cmd, sizeof cmd, "'%s' -v error -i '%s' -vn -f s16le -ac 1 -ar 44100 - 2>/dev/null", ff_tool("ffmpeg"), path);
+    snprintf(cmd, sizeof cmd, "%s -v error -i " QUOTE "%s" QUOTE " -vn -f s16le -ac 1 -ar 44100 - " NOERR, ff_tool("ffmpeg"), path);
     m->pcm = (int16_t *)slurp(cmd, &n); m->npcm = n / 2;
     fprintf(stderr, "[movie] %dx%d, %d frames, %zu samples\n", m->w, m->hgt, m->nframes, m->npcm);
     return 1;

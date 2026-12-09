@@ -83,6 +83,9 @@ void native_no_fullscreen(void){
     }
 }
 
+void native_window_ready(void *sdl_window){ (void)sdl_window; native_no_fullscreen(); }
+int native_print_has_sizes(void){ return 1; }
+
 static void dump(NSMenu *m, int depth){
     for(NSMenuItem *it in m.itemArray){
         if(it.isSeparatorItem) continue;

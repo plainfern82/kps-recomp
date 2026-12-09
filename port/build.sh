@@ -2,16 +2,31 @@
 # Rebuild from your own disc image. Everything under work/ and gen/ is game-derived: never publish.
 #   ./build.sh [--lift] [program ...]     programs are listed in apps.txt; default: those already translated
 set -e
-export PATH=/opt/homebrew/bin:$PATH
-cd "$(dirname "$0")"; K=$(cd .. && pwd); MR=$K/tools/macrecomp; PY=$K/venv/bin/python
+case $(uname -s) in MINGW*|MSYS*) win=1; export PATH=/clang64/bin:$PATH MSYS2_ARG_CONV_EXCL=/Source ;; *) win=; export PATH=/opt/homebrew/bin:$PATH ;; esac
+cd "$(dirname "$0")"; K=$(cd .. && pwd); MR=$K/tools/macrecomp; PY="$K/venv/bin/python -X utf8"
 [ -d work/forks ] || $PY -I $MR/tools/extract_resources.py $K/original/studio.iso -o work --file "/Source/Kid Pix" --forks work/forks
-[ -f work/forks/manifest.tsv ] || python3 src/files.py
-[ -d work/movies ] || python3 src/movies.py
+[ -f work/forks/manifest.tsv ] || $PY src/files.py
+[ -d work/movies ] || $PY src/movies.py
 lift=; [ "$1" = "--lift" ] && { lift=1; shift; }
 apps="$*"
 [ -n "$apps" ] || apps=$(grep -v '^#' apps.txt | while IFS='|' read -r n disc dir gen; do [ -d "$gen" ] && echo $n; done)
 mkdir -p build/obj
-FLAGS="-std=gnu11 -O1 -g -w -Werror=implicit-function-declaration -I$MR/include $(pkg-config --cflags sdl2) -DMACRECOMP_SDL -DMACRECOMP_NO_TRAP_STUB -DQD_W=640 -DQD_H=480 -Isrc -I$MR/runtime"
+SDLC=$(pkg-config --cflags sdl2); SDLL=$(pkg-config --libs sdl2)
+FLAGS="-std=gnu11 -O1 -g -w -Werror=implicit-function-declaration -I$MR/include -DMACRECOMP_SDL -DMACRECOMP_NO_TRAP_STUB -DQD_W=640 -DQD_H=480 -Isrc -I$MR/runtime"
+if [ -n "$win" ]; then
+  SDLC=$(echo "$SDLC" | sed 's/-Dmain=SDL_main//')
+  SDLL=-lSDL2
+  FLAGS="$FLAGS $SDLC -DSDL_MAIN_HANDLED -include src/win/compat.h"
+  so=dll
+else
+  FLAGS="$FLAGS $SDLC"
+  so=dylib
+fi
+# the parts that stay loaded while programs come and go: menus, boxes and the system font
+if [ -n "$win" ]; then
+  clang -std=gnu11 -O1 -g -w -shared src/win/native.c src/win/font.c $SDLC -DSDL_MAIN_HANDLED $SDLL \
+    -lgdi32 -luser32 -lole32 -lshell32 -lcomdlg32 -luuid -Wl,--export-all-symbols,--out-implib,build/obj/libkpcore.a -o build/kpcore.dll
+fi
 objs=
 for f in src/cqd.c src/cplat.c src/csound.c src/cfiles.c $MR/runtime/m68k.c $MR/runtime/toolbox.c $MR/runtime/dialog.c $MR/runtime/textedit.c; do
   o=build/obj/$(basename "$f").o; clang $FLAGS -c "$f" -o "$o"; objs="$objs $o"
@@ -39,12 +54,23 @@ EOL
   od=build/obj/$app; mkdir -p $od
   for c in "$gen"/code_*.c; do o=$od/$(basename "${c%.c}").o; [ "$o" -nt "$c" ] || echo "$c"; done |
     FLAGS="$FLAGS" xargs -P 8 -I{} sh -c 'clang $FLAGS -c "$1" -o "$2/$(basename "${1%.c}").o"' _ {} $od
-  clang $FLAGS -dynamiclib -undefined dynamic_lookup src/main.c build/obj/$app.segs.c $od/code_*.o $objs $(pkg-config --libs sdl2) -lm \
-    -o build/$app.dylib
-  rm -f build/$app; ln -s kphost build/$app
+  if [ -n "$win" ]; then
+    clang $FLAGS -shared src/main.c build/obj/$app.segs.c $od/code_*.o $objs build/obj/libkpcore.a $SDLL -lm -lpthread -o build/$app.dll
+  else
+    clang $FLAGS -dynamiclib -undefined dynamic_lookup src/main.c build/obj/$app.segs.c $od/code_*.o $objs $SDLL -lm -o build/$app.dylib
+    rm -f build/$app; ln -s kphost build/$app
+  fi
   echo "built build/$app"
 done
-# the program that owns the window and the menu bar, and loads the others
-clang $FLAGS src/host.c src/cnative.m src/csysfont.c $(pkg-config --libs sdl2) -framework Cocoa -framework CoreText -framework CoreGraphics \
-  -Wl,-sectcreate,__TEXT,__info_plist,src/Info.plist -o build/kphost
+# the program that owns the window and loads the others
+if [ -n "$win" ]; then
+  windres src/win/app.rc -O coff -o build/obj/app.res
+  # a deep stack: the translated code recurses where the 68k code did
+  clang -std=gnu11 -O1 -g -w src/host.c build/obj/app.res $SDLC -DSDL_MAIN_HANDLED build/obj/libkpcore.a $SDLL \
+    -Wl,--stack,67108864 -o build/kphost.exe
+  for app in $(grep -v '^#' apps.txt | cut -d'|' -f1); do [ -f build/$app.dll ] && cp build/kphost.exe build/$app.exe; done
+else
+  clang $FLAGS src/host.c src/cnative.m src/csysfont.c $SDLL -framework Cocoa -framework CoreText -framework CoreGraphics \
+    -Wl,-sectcreate,__TEXT,__info_plist,src/Info.plist -o build/kphost
+fi
 echo "built build/kphost"

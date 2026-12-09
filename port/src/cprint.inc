@@ -22,19 +22,33 @@ static void print_page(void){
     const char *dir = window ? "work/print" : getenv("KPPRINT");
     if(!dir) dir = "../Printed";
     mkdir(dir, 0755);
-    char ppm[700], png[700], cmd[1600];
+    char png[700];
+    time_t now = time(NULL); char stamp[40];
+    strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M.%S", localtime(&now));
+    uint32_t keep = the_port(); set_port(pr_port); Surf s = port_surf(); set_port(keep);
+#ifdef _WIN32
+    snprintf(png, sizeof png, "%s/Kid Pix %s.bmp", dir, stamp);
+    FILE *f = fopen(png, "wb"); if(!f) return;
+    int row = (PAGE_W * 3 + 3) & ~3;
+    uint32_t head[13] = { 54 + (uint32_t)row * PAGE_H, 0, 54, 40, PAGE_W, PAGE_H, 1 | 24 << 16 };
+    fwrite("BM", 1, 2, f); fwrite(head, 4, 13, f);
+    for(int y = PAGE_H - 1; y >= 0; y--){                          /* bottom row first, blue first */
+        for(int x = 0; x < PAGE_W; x++){ const uint8_t *c = clut[px_get(&s, x, y) & 255]; uint8_t bgr[3] = { c[2], c[1], c[0] }; fwrite(bgr, 1, 3, f); }
+        fwrite("\0\0\0", 1, row - PAGE_W * 3, f);
+    }
+    fclose(f);
+#else
+    char ppm[700], cmd[1600];
     snprintf(ppm, sizeof ppm, "%s/page.ppm", dir);
     FILE *f = fopen(ppm, "wb"); if(!f) return;
-    uint32_t keep = the_port(); set_port(pr_port); Surf s = port_surf(); set_port(keep);
     fprintf(f, "P6\n%d %d\n255\n", PAGE_W, PAGE_H);
     for(int y = 0; y < PAGE_H; y++) for(int x = 0; x < PAGE_W; x++) fwrite(clut[px_get(&s, x, y) & 255], 1, 3, f);
     fclose(f);
-    time_t now = time(NULL); char stamp[40];
-    strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M.%S", localtime(&now));
     snprintf(png, sizeof png, "%s/Kid Pix %s.png", dir, stamp);
     if(strchr(png, '\'')) return;
     snprintf(cmd, sizeof cmd, "/usr/bin/sips -s format png '%s' --out '%s' >/dev/null 2>&1 && rm '%s'", ppm, png, ppm);
     if(system(cmd) != 0) return;
+#endif
     fprintf(stderr, "[print] %s\n", png);
     if(window){ native_print(png); unlink(png); plat_reset_input(); }
 }

@@ -1,12 +1,12 @@
-# Native macOS port of the 1995 Mac Kid Pix Studio
+# The 1995 Mac Kid Pix Studio, native on macOS and Windows
 
 A static recompilation: the 68k programs on your own disc are translated to C
 with [macrecomp](https://github.com/sp00nznet/macrecomp) and linked against a
-colour Toolbox layer (`port/src`) over SDL2 and AppKit.
+colour Toolbox layer (`port/src`) over SDL2, with AppKit or Win32 menus and boxes.
 
 **No game files are here, and none may be added.** You need your own disc.
 
-## Build
+## Build on macOS
 You need a Mac with Apple Silicon, the command line tools, and Homebrew's `sdl2`,
 `pkg-config` and `ffmpeg`. Then, with your own disc image:
 
@@ -15,6 +15,14 @@ You need a Mac with Apple Silicon, the command line tools, and Homebrew's `sdl2`
 It checks the image, fetches macrecomp (and applies `patches/macrecomp.patch`),
 translates the programs, builds them and makes `Kid Pix Studio.app` here. Your
 pictures are saved in `Saved/`.
+
+## Build on Windows 11
+Install [MSYS2](https://www.msys2.org), open its **CLANG64** window, and:
+
+    pacman -S git diffutils perl mingw-w64-clang-x86_64-{clang,lld,pkgconf,SDL2,ffmpeg,python,python-pip,python-capstone}
+    python setup.py /c/path/to/disc.iso
+
+This makes a `Kid Pix Studio` shortcut here. Ctrl does what Command did.
 
 ## Test
     ./check.sh              # Kid Pix, headless

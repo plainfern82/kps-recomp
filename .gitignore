@@ -20,6 +20,8 @@
 !port/src/*.m
 !port/src/*.inc
 !port/src/*.py
+!port/src/win/
+!port/src/win/*
 !port/src/Info.plist
 !port/tests/
 !port/tests/*.sh

@@ -1,0 +1,248 @@
+/* native.c - cnative.m for Windows: the program's menus in the window's menu
+ * bar, and the Windows message, file and print boxes. Interface: cnative.h. */
+#define UNICODE
+#define _UNICODE
+#define COBJMACROS
+#define CINTERFACE
+#include <windows.h>
+#include <commctrl.h>
+#include <commdlg.h>
+#include <shobjidl.h>
+#include <SDL.h>
+#include <SDL_syswm.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../cnative.h"
+
+static HWND window;
+static void (*on_pick)(uint32_t), (*on_quit)(void);
+void native_handlers(void (*picked)(uint32_t), void (*quit)(void)){ on_pick = picked; on_quit = quit; }
+
+/* ---- text ---- */
+static void wide(unsigned cp, const char *s, wchar_t *out, int max){
+    if(!MultiByteToWideChar(cp, 0, s, -1, out, max)) out[max - 1] = 0;
+}
+static void narrow(unsigned cp, const wchar_t *s, char *out, int max){
+    if(!WideCharToMultiByte(cp, 0, s, -1, out, max, NULL, NULL)) out[max - 1] = 0;
+}
+void native_utf8(const char *s, char *out, int max){
+    wchar_t w[2048]; wide(10000, s, w, 2048); narrow(CP_UTF8, w, out, max);
+}
+void native_macroman(const char *s, char *out, int max){
+    wchar_t w[2048]; wide(CP_UTF8, s, w, 2048); narrow(10000, w, out, max);
+}
+
+/* ---- menus ---- */
+#define MAXCMD 1024
+static uint32_t choices[MAXCMD]; static int ncmd;
+
+static HMENU build(const NMenu *all, int i){
+    const NMenu *m = &all[i];
+    HMENU menu = CreatePopupMenu();
+    for(int k = 0; k < m->n; k++){
+        const NItem *it = &m->it[k];
+        if(it->text[0] == '-'){ AppendMenuW(menu, MF_SEPARATOR, 0, NULL); continue; }
+        wchar_t text[96]; wide(10000, it->text, text, 80);
+        if(it->key > 32 && it->key < 127){
+            wchar_t key[16]; swprintf(key, 16, L"\tCtrl+%c", towupper((wchar_t)it->key)); wcscat(text, key);
+        }
+        UINT flags = MF_STRING | (m->on && it->on ? 0 : MF_GRAYED) | (it->mark ? MF_CHECKED : 0);
+        if(it->sub){ AppendMenuW(menu, flags | MF_POPUP, (UINT_PTR)build(all, it->sub), text); continue; }
+        if(ncmd >= MAXCMD) break;
+        choices[ncmd] = it->choice;
+        AppendMenuW(menu, flags, 100 + ncmd++, text);
+    }
+    return menu;
+}
+
+static HMENU bar;
+void native_menu_set(const NMenu *all, int count){
+    HMENU old = bar;
+    ncmd = 0;
+    bar = CreateMenu();
+    for(int i = 0; i < count; i++){
+        if(all[i].nested) continue;
+        wchar_t title[40];
+        if(all[i].apple) wcscpy(title, L"Kid Pix"); else wide(10000, all[i].title, title, 40);
+        HMENU m = build(all, i);
+        if(all[i].apple){ AppendMenuW(m, MF_SEPARATOR, 0, NULL); AppendMenuW(m, MF_STRING, 99, L"Quit"); }
+        AppendMenuW(bar, MF_POPUP, (UINT_PTR)m, title);
+    }
+    if(window){ SetMenu(window, bar); DrawMenuBar(window); }
+    if(old) DestroyMenu(old);
+}
+
+static void SDLCALL hook(void *u, void *hwnd, unsigned int msg, Uint64 wp, Sint64 lp){
+    (void)u; (void)hwnd;
+    if(msg != WM_COMMAND || lp || HIWORD(wp)) return;
+    int id = LOWORD(wp);
+    if(id == 99){ if(on_quit) on_quit(); }
+    else if(id >= 100 && id - 100 < ncmd && on_pick) on_pick(choices[id - 100]);
+}
+
+void native_window_ready(void *sdl_window){
+    SDL_SysWMinfo info; SDL_VERSION(&info.version);
+    if(!SDL_GetWindowWMInfo((SDL_Window *)sdl_window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return;
+    window = info.info.win.window;
+    SDL_SetWindowsMessageHook((SDL_WindowsMessageHook)hook, NULL);
+}
+
+static void dump(HMENU m, int depth){
+    int n = GetMenuItemCount(m);
+    for(int i = 0; i < n; i++){
+        wchar_t w[96] = L""; GetMenuStringW(m, i, w, 96, MF_BYPOSITION);
+        if(!w[0]) continue;
+        char s[200]; narrow(CP_UTF8, w, s, 200);
+        UINT st = GetMenuState(m, i, MF_BYPOSITION);
+        fprintf(stderr, "[menu] %*s%s%s%s\n", depth * 2, "", s, st & MF_GRAYED ? " (off)" : "", st & MF_CHECKED ? " (checked)" : "");
+        if(GetSubMenu(m, i)) dump(GetSubMenu(m, i), depth + 1);
+    }
+}
+void native_menu_dump(void){ if(bar) dump(bar, 0); }
+
+static int find_item(HMENU m, const wchar_t *prefix){
+    int n = GetMenuItemCount(m);
+    for(int i = 0; i < n; i++){
+        wchar_t w[96] = L""; GetMenuStringW(m, i, w, 96, MF_BYPOSITION);
+        if(!wcsncmp(w, prefix, wcslen(prefix))) return i;
+    }
+    return -1;
+}
+int native_menu_perform(const char *menu, const char *item){
+    if(!bar) return 0;
+    wchar_t w[96]; wide(CP_UTF8, !strcmp(menu, "app") ? "Kid Pix" : menu, w, 96);
+    int i = find_item(bar, w); if(i < 0) return 0;
+    HMENU m = GetSubMenu(bar, i);
+    char path[256]; snprintf(path, sizeof path, "%s", item);
+    for(char *part = strtok(path, ">"); part && m; part = strtok(NULL, ">")){
+        wide(CP_UTF8, part, w, 96);
+        i = find_item(m, w);
+        if(i < 0 || GetMenuState(m, i, MF_BYPOSITION) & MF_GRAYED) return 0;
+        if(GetSubMenu(m, i)){ m = GetSubMenu(m, i); continue; }
+        UINT id = GetMenuItemID(m, i);
+        if(id == 99){ if(on_quit) on_quit(); } else if(on_pick) on_pick(choices[id - 100]);
+        return 1;
+    }
+    return 0;
+}
+void native_no_fullscreen(void){}          /* the menu bar is part of the window */
+
+/* ---- message and file boxes. KPALERT / KPPANEL answer them unseen. ---- */
+int native_dialogs_on(const char *testvar){
+    const char *v = getenv("SDL_VIDEODRIVER");
+    return !(v && !strcmp(v, "dummy")) || getenv(testvar) != NULL;
+}
+
+int native_alert(const char *text, const char **buttons, int n, int def, int cancel){
+    const char *answer = getenv("KPALERT");
+    fprintf(stderr, "[alert] %s |", text);
+    for(int i = 0; i < n; i++) fprintf(stderr, " %s%s", buttons[i], i == def ? "*" : "");
+    fprintf(stderr, "\n");
+    if(answer){
+        for(int i = 0; i < n; i++) if(!strcmp(buttons[i], answer)) return i;
+        return def;
+    }
+    wchar_t message[600], labels[8][64]; TASKDIALOG_BUTTON b[8];
+    wide(CP_UTF8, text, message, 600);
+    if(n > 8) n = 8;
+    for(int i = 0; i < n; i++){ wide(CP_UTF8, buttons[i], labels[i], 64); b[i].nButtonID = 100 + i; b[i].pszButtonText = labels[i]; }
+    TASKDIALOGCONFIG c = { 0 };
+    c.cbSize = sizeof c; c.hwndParent = window; c.pszWindowTitle = L"Kid Pix"; c.pszContent = message;
+    c.cButtons = n; c.pButtons = b; c.nDefaultButton = 100 + def;
+    c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    HRESULT (WINAPI *show)(const TASKDIALOGCONFIG *, int *, int *, BOOL *) = NULL;
+    HMODULE cc = LoadLibraryW(L"comctl32.dll");
+    if(cc) show = (void *)GetProcAddress(cc, "TaskDialogIndirect");
+    int got = 0;
+    if(!show || show(&c, &got, NULL, NULL) != S_OK){
+        fprintf(stderr, "[alert] the task dialog is not available\n");
+        return cancel >= 0 ? cancel : def;
+    }
+    return got >= 100 && got < 100 + n ? got - 100 : (cancel >= 0 ? cancel : def);
+}
+
+static int test_panel(char *out, int max){
+    snprintf(out, max, "%s", getenv("KPPANEL"));
+    return out[0] != 0;
+}
+
+static IShellItem *item_for(const char *path){
+    wchar_t w[MAX_PATH], full[MAX_PATH]; wide(CP_UTF8, path, w, MAX_PATH);
+    if(!GetFullPathNameW(w, MAX_PATH, full, NULL)) return NULL;
+    IShellItem *it = NULL;
+    SHCreateItemFromParsingName(full, NULL, &IID_IShellItem, (void **)&it);
+    return it;
+}
+
+static int file_box(int save, const char *title, const char *name, const char *dir,
+                    const char **places, int nplaces, char *out, int max){
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    IFileDialog *d = NULL;
+    if(CoCreateInstance(save ? &CLSID_FileSaveDialog : &CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
+                        save ? &IID_IFileSaveDialog : &IID_IFileOpenDialog, (void **)&d) != S_OK) return 0;
+    wchar_t w[300];
+    if(title){ wide(CP_UTF8, title, w, 300); IFileDialog_SetTitle(d, w); }
+    if(name){ wide(CP_UTF8, name, w, 300); IFileDialog_SetFileName(d, w); }
+    IShellItem *start = item_for(dir);
+    if(start){ IFileDialog_SetFolder(d, start); IShellItem_Release(start); }
+    for(int i = 0; i < nplaces; i++){
+        IShellItem *p = item_for(places[i]);
+        if(p){ IFileDialog_AddPlace(d, p, FDAP_BOTTOM); IShellItem_Release(p); }
+    }
+    int ok = 0;
+    IShellItem *chosen = NULL;
+    if(IFileDialog_Show(d, window) == S_OK && IFileDialog_GetResult(d, &chosen) == S_OK){
+        LPWSTR path = NULL;
+        if(IShellItem_GetDisplayName(chosen, SIGDN_FILESYSPATH, &path) == S_OK){
+            narrow(CP_UTF8, path, out, max); CoTaskMemFree(path);
+            for(char *p = out; *p; p++) if(*p == '\\') *p = '/';
+            ok = 1;
+        }
+        IShellItem_Release(chosen);
+    }
+    IFileDialog_Release(d);
+    return ok;
+}
+
+int native_save_panel(const char *title, const char *name, const char *dir, char *out, int max){
+    fprintf(stderr, "[panel] save \"%s\" in %s\n", name, dir);
+    if(getenv("KPPANEL")) return test_panel(out, max);
+    return file_box(1, title, name, dir, NULL, 0, out, max);
+}
+int native_open_panel(const char *dir, const char **names, const char **places, int n, char *out, int max){
+    (void)names;                                  /* the folders go in the side bar */
+    fprintf(stderr, "[panel] open in %s (%d places)\n", dir, n);
+    if(getenv("KPPANEL")) return test_panel(out, max);
+    return file_box(0, NULL, NULL, dir, places, n, out, max);
+}
+
+/* ---- printing. The program's own box picks the size here. ---- */
+int native_print_on(void){
+    return !getenv("KPPRINT") && native_dialogs_on("KPPRINTPANEL");
+}
+int native_print_has_sizes(void){ return 0; }
+void native_print(const char *bmp){
+    wchar_t w[MAX_PATH]; wide(CP_UTF8, bmp, w, MAX_PATH);
+    HBITMAP image = (HBITMAP)LoadImageW(NULL, w, IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
+    if(!image){ fprintf(stderr, "[print] could not read the page\n"); return; }
+    PRINTDLGW pd = { sizeof pd };
+    pd.hwndOwner = window; pd.Flags = PD_RETURNDC | PD_NOSELECTION | PD_NOPAGENUMS;
+    if(PrintDlgW(&pd)){
+        DOCINFOW doc = { sizeof doc, L"Kid Pix picture" };
+        BITMAP bm; GetObjectW(image, sizeof bm, &bm);
+        HDC mem = CreateCompatibleDC(pd.hDC); SelectObject(mem, image);
+        int pw = GetDeviceCaps(pd.hDC, HORZRES), ph = GetDeviceCaps(pd.hDC, VERTRES);
+        int ww = pw, hh = MulDiv(pw, bm.bmHeight, bm.bmWidth);
+        if(hh > ph){ hh = ph; ww = MulDiv(ph, bm.bmWidth, bm.bmHeight); }
+        if(StartDocW(pd.hDC, &doc) > 0){
+            StartPage(pd.hDC);
+            SetStretchBltMode(pd.hDC, COLORONCOLOR);
+            StretchBlt(pd.hDC, (pw - ww) / 2, (ph - hh) / 2, ww, hh, mem, 0, 0, bm.bmWidth, bm.bmHeight, SRCCOPY);
+            EndPage(pd.hDC); EndDoc(pd.hDC);
+        }
+        DeleteDC(mem); DeleteDC(pd.hDC);
+    }
+    DeleteObject(image);
+}

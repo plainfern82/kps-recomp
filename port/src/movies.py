@@ -4,7 +4,7 @@ Classic Mac movies keep the samples in the data fork and the 'moov' atom in the
 resource fork. Writes work/movies/<id>.mov (data + moov) for each, from the forks
 already extracted. Run from port/:  python3 src/movies.py
 """
-import os, struct, sys
+import os, shutil, struct, sys
 
 def moov_resource(rsrc):
     data_off, map_off = struct.unpack('>II', rsrc[:8])
@@ -68,7 +68,13 @@ def main():
         rsrc = open('work/forks/%s.rsrc' % i, 'rb').read()
         moov = moov_resource(rsrc) if len(rsrc) > 16 else None
         if moov is None:                                   # already self-contained
-            os.symlink('../forks/%s.data' % i, out)
+            if sys.platform == 'win32':                    # native programs cannot follow its soft links
+                try:
+                    os.link('work/forks/%s.data' % i, out)
+                except OSError:
+                    shutil.copyfile('work/forks/%s.data' % i, out)
+            else:
+                os.symlink('../forks/%s.data' % i, out)
         else:
             with open(out, 'wb') as f_:
                 f_.write(flatten(open('work/forks/%s.data' % i, 'rb').read(), moov))

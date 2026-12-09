@@ -5,6 +5,7 @@ typedef struct { char title[32]; int on, apple, nested, n; NItem it[65]; } NMenu
 
 void native_menu_set(const NMenu *menus, int count);
 void native_no_fullscreen(void);                        /* the menus must stay in view */
+void native_window_ready(void *sdl_window);              /* the one window exists */
 void native_menu_dump(void);                            /* for tests: print the bar */
 int  native_menu_perform(const char *menu, const char *item);   /* for tests: choose by name */
 
@@ -15,7 +16,8 @@ int  native_alert(const char *text, const char **buttons, int n, int def, int ca
 int  native_save_panel(const char *title, const char *name, const char *dir, char *out, int max);
 int  native_open_panel(const char *dir, const char **placenames, const char **places, int n, char *out, int max);
 int  native_print_on(void);
-void native_print(const char *png);                    /* the page, in the macOS print window */
+void native_print(const char *image);                  /* the page (PNG; BMP on Windows), in the print window */
+int  native_print_has_sizes(void);                     /* that window offers the four sizes */
 void native_utf8(const char *macroman, char *out, int max);
 void native_macroman(const char *utf8, char *out, int max);
 

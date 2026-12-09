@@ -106,6 +106,9 @@ KPHost *kp_host;
 
 void kp_main(KPHost *host, const char *work){
     kp_host = host;
+#ifdef _WIN32
+    _set_fmode(_O_BINARY);                 /* every file here is a Mac file: no text mode */
+#endif
     native_handlers(cmenu_picked, cmenu_quit);
     char path[1024]; long n;
     M.memsize = MEM_SIZE; M.mem = calloc(1, MEM_SIZE); if(!M.mem) exit(1);

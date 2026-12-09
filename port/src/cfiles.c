@@ -123,7 +123,11 @@ void fs_set_file(const char *name, const char *dpath, uint32_t dlen){
  * Each pick is one virtual folder holding one file: its Mac name (short, Mac Roman)
  * stands for the real name. Resources go in the file's own resource fork. */
 #define MAXHOST 32
+#ifdef _WIN32
+#define FORK ":rsrc"                     /* an NTFS stream stands in for the resource fork */
+#else
 #define FORK "/..namedfork/rsrc"
+#endif
 static struct { int dir; char host[512], mac[32], leaf[256]; } hosts[MAXHOST];
 static int nhost;
 static int host_of(int dir){ for(int i = 0; i < nhost; i++) if(hosts[i].dir == dir) return i; return -1; }

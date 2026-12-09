@@ -16,7 +16,9 @@
 #include <dirent.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/clonefile.h>
+#endif
 #include "host.h"
 void plat_reset_input(void);
 extern const char *app_build;
@@ -905,7 +907,7 @@ static void launch(void){
         size_t len = strlen(known[i].mac);               /* exact, give or take a trailing (TM) */
         if(strncmp(name, known[i].mac, len)) continue;
         if(name[len] && !((unsigned char)name[len] == 0xAA && !name[len + 1])) continue;
-        char path[64]; snprintf(path, sizeof path, "build/%s.dylib", known[i].build);
+        char path[64]; snprintf(path, sizeof path, "build/%s" KP_LIB, known[i].build);
         if(access(path, R_OK)) break;
         const char *next = getenv("KPSCRIPT2");          /* tests: the next program's script */
         if(next) setenv("KPSCRIPT", next, 1); else unsetenv("KPSCRIPT");

@@ -8,21 +8,26 @@ import hashlib, os, shutil, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+WINDOWS = sys.platform == "win32"          # run it with MSYS2's clang64 Python
 MACRECOMP = "https://github.com/sp00nznet/macrecomp"
 COMMIT = "3776a714aa99402038a169a05ed6cad6021c55ed"
 DISC_SHA256 = "5167fc1eca587df4920db6bf3c6ec1d6a118a55fc301daefdfd98997b0ce5a22"
-PACKAGES = ["machfs==1.3", "macresources==1.2", "capstone==5.0.9"]
+PACKAGES = ["machfs==1.3", "macresources==1.2"] + ([] if WINDOWS else ["capstone==5.0.9"])
 PROGRAMS = ["kidpix", "studio", "wackytv", "slideshow", "puppets", "moopies", "stampimator"]
 
 def say(text): print("==", text, flush=True)
 def run(*cmd, cwd=ROOT): subprocess.run([str(c) for c in cmd], cwd=cwd, check=True)
 
 def need_tools():
-    os.environ["PATH"] = "/opt/homebrew/bin:" + os.environ["PATH"]
-    if sys.platform != "darwin":
-        sys.exit("Only macOS is supported so far.")
-    missing = [t for t in ("git", "clang", "pkg-config", "ffmpeg", "ffprobe") if not shutil.which(t)]
+    if not WINDOWS:
+        os.environ["PATH"] = "/opt/homebrew/bin:" + os.environ["PATH"]
+        if sys.platform != "darwin":
+            sys.exit("Only macOS and Windows are supported.")
+    missing = [t for t in ("git", "clang", "pkg-config", "ffmpeg", "ffprobe", "sh") if not shutil.which(t)]
     if missing or subprocess.run(["pkg-config", "--exists", "sdl2"]).returncode:
+        if WINDOWS:
+            sys.exit("In MSYS2's CLANG64 window:  pacman -S git mingw-w64-clang-x86_64-{clang,lld,pkgconf,SDL2,ffmpeg,"
+                     "python,python-pip,python-capstone}")
         sys.exit("Install the tools first:  xcode-select --install  and  brew install sdl2 pkg-config ffmpeg")
 
 def take_disc(given):
@@ -48,12 +53,14 @@ def get_macrecomp():
     run("git", "-C", where, "checkout", "-q", COMMIT)
     run("git", "-C", where, "apply", ROOT / "patches" / "macrecomp.patch")
 
+def venv_python():
+    return ROOT / "venv" / "bin" / ("python.exe" if WINDOWS else "python")
+
 def get_python():
-    venv = ROOT / "venv"
-    if not (venv / "bin" / "python").exists():
+    if not venv_python().exists():
         say("setting up Python")
-        run(sys.executable, "-m", "venv", venv)
-    run(venv / "bin" / "python", "-m", "pip", "install", "-q", *PACKAGES)
+        run(sys.executable, "-m", "venv", *(["--system-site-packages"] if WINDOWS else []), ROOT / "venv")
+    run(venv_python(), "-m", "pip", "install", "-q", *PACKAGES)
 
 def main():
     need_tools()
@@ -61,10 +68,10 @@ def main():
     get_macrecomp()
     get_python()
     say("translating and building (a few minutes)")
-    run("./build.sh", "--lift", *PROGRAMS, cwd=ROOT / "port")
+    run("sh", "build.sh", "--lift", *PROGRAMS, cwd=ROOT / "port")
     say("making the app")
-    run("./make-app.sh", cwd=ROOT / "port")
-    say("done: open '%s'" % (ROOT / "Kid Pix Studio.app"))
+    run("sh", "make-app.sh", cwd=ROOT / "port")
+    say("done: open '%s'" % (ROOT / ("Kid Pix Studio.lnk" if WINDOWS else "Kid Pix Studio.app")))
 
 if __name__ == "__main__":
     main()

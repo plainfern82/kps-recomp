@@ -137,9 +137,10 @@ static void panel_open(int ntypes, uint32_t typelist, uint32_t reply, const char
     if(type_wanted("PICT", ntypes, typelist)){ pn[np] = "My Pictures"; pp[np] = mine; np++; }
     DIR *d = opendir(full);
     for(struct dirent *e; d && np < 8 && (e = readdir(d)); ){
-        if(e->d_name[0] == '.' || e->d_type != DT_DIR) continue;
-        snprintf(names[np], sizeof names[np], "%s", e->d_name);
+        if(e->d_name[0] == '.') continue;
         snprintf(paths[np], sizeof paths[np], "%s/%s", full, e->d_name);
+        struct stat st; if(stat(paths[np], &st) || !S_ISDIR(st.st_mode)) continue;
+        snprintf(names[np], sizeof names[np], "%s", e->d_name);
         pn[np] = names[np]; pp[np] = paths[np]; np++;
     }
     if(d) closedir(d);

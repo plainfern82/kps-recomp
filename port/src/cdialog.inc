@@ -201,7 +201,7 @@ static int is_print_box(uint32_t d){
 /* A dialog that is only a message and buttons is shown as a macOS alert.
  * Returns the item chosen, or 0 if this dialog is something else. */
 static int alert_for(uint32_t d){
-    if(native_print_on() && is_print_box(d)) return 1;            /* "Print"; sizes are in the macOS window */
+    if(native_print_on() && native_print_has_sizes() && is_print_box(d)) return 1;            /* "Print"; sizes are in the macOS window */
     if(!native_dialogs_on("KPALERT")) return 0;
     int n = dlg_count(d), k = dlg_index(d), type, nb = 0, item[3], def = 0, cancel = -1;
     uint32_t h; Rect box;

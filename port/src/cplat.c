@@ -20,8 +20,13 @@ static uint32_t frame[QD_W * QD_H];
 
 static int held_mods(void){
     SDL_Keymod m = SDL_GetModState();
-    return (m & KMOD_GUI ? 0x100 : 0) | (m & KMOD_SHIFT ? 0x200 : 0) | (m & KMOD_CAPS ? 0x400 : 0) |
-           (m & KMOD_ALT ? 0x800 : 0) | (m & KMOD_CTRL ? 0x1000 : 0);
+#ifdef _WIN32
+    int command = KMOD_CTRL, control = KMOD_GUI;          /* Ctrl does what Command did */
+#else
+    int command = KMOD_GUI, control = KMOD_CTRL;
+#endif
+    return (m & command ? 0x100 : 0) | (m & KMOD_SHIFT ? 0x200 : 0) | (m & KMOD_CAPS ? 0x400 : 0) |
+           (m & KMOD_ALT ? 0x800 : 0) | (m & control ? 0x1000 : 0);
 }
 
 #define EVQ 128
@@ -124,7 +129,7 @@ int plat_open(const char *title, int scale){
         if(!ren) return 1;
         SDL_RenderSetLogicalSize(ren, QD_W, QD_H);
         kp_host->win = win; kp_host->ren = ren;
-        native_no_fullscreen();
+        native_window_ready(win);
     }
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, QD_W, QD_H);
     start_ms = SDL_GetTicks();
