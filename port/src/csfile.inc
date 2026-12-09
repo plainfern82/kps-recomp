@@ -154,7 +154,9 @@ static void panel_open(int ntypes, uint32_t typelist, uint32_t reply, const char
 
     char got[1100], name[64] = "", type[5] = "";
     for(;;){
-        if(!native_open_panel(from, pn, pp, np, got, sizeof got)){ reply_with(reply, 0, fs_user_dir(), "", "\0\0\0\0"); break; }
+        int picked = native_open_panel(from, pn, pp, np, got, sizeof got);
+        fprintf(stderr, "[panel] returned %d \"%s\"\n", picked, picked ? got : "");
+        if(!picked){ reply_with(reply, 0, fs_user_dir(), "", "\0\0\0\0"); break; }
         const char *leaf; split_path(got, from, sizeof from, &leaf);
         snprintf(last[movies], sizeof last[movies], "%s", from);
         int dir = opened(got, full, ntypes, typelist, name, type);

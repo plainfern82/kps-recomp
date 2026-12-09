@@ -203,7 +203,7 @@ index 6972128..02fae67 100644
 +    uint32_t p=heap_alloc(n?n:4); if(!h||!p) return;
 +    memcpy(M.mem+p,data,n); m68k_w32(h,p); hsz_set(h,n); }
 diff --git a/tools/lift68k.py b/tools/lift68k.py
-index c25d302..da8a58c 100644
+index c25d302..7b85dd6 100644
 --- a/tools/lift68k.py
 +++ b/tools/lift68k.py
 @@ -170,6 +170,8 @@ def indirect_call(tok):
@@ -347,7 +347,17 @@ index c25d302..da8a58c 100644
      # function starts = jump-table entries for this segment + every intra-segment
      # bsr/jsr call target (local subroutines that have no jump-table entry).
      starts={e["offset"] for e in jt["entries"] if e["thunk"] and e["segment"]==a.seg}
-@@ -771,6 +842,7 @@ def main():
+@@ -764,6 +835,9 @@ def main():
+             t=btarget(op)
+             if t is None and pcrel: t=int(pcrel.group(1).replace("$","0x"),0)&0xFFFFFFFF
+             if t is not None and 0<=t<len(code): starts.add(t)
++        elif mn in ("pea","lea") and pcrel:                # a callback passed by address (CalcCMask's matchProc)
++            t=int(pcrel.group(1).replace("$","0x"),0)&0xFFFFFFFF
++            if 0<=t<len(code)-2 and not t&1 and code[t:t+2]==b"\x4e\x56": starts.add(t)   # only if it opens with link a6
+         elif mn=="jmp" and pcrel:                          # tail-call jmp $x(pc)
+             t=int(pcrel.group(1).replace("$","0x"),0)&0xFFFFFFFF
+             if 0<=t<len(code): starts.add(t)
+@@ -771,6 +845,7 @@ def main():
              bm=re.search(r"\$([0-9a-fA-F]+)\s*$", op)       # trailing bare-hex branch target
              if bm: branches.append((ins.address, int(bm.group(1),16)))
  
@@ -355,7 +365,7 @@ index c25d302..da8a58c 100644
      for tok in a.entry.split(","):
          if tok.strip(): starts.add(int(tok,0))
      # refine: any branch whose target lands in a *different* function than the
-@@ -792,16 +864,18 @@ def main():
+@@ -792,16 +867,18 @@ def main():
      # instruction after it decodes as garbage, which then runs as if it were the
      # program. Drop them.
      dropped=sorted(x for x in starts if x<len(code) and (x&1))
