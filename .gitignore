@@ -4,6 +4,9 @@
 *
 !.gitignore
 !README.md
+!.github/
+!.github/workflows/
+!.github/workflows/content-guard.yml
 !setup.py
 !patches/
 !patches/macrecomp.patch
@@ -12,6 +15,7 @@
 !port/build.sh
 !port/make-app.sh
 !port/check.sh
+!port/check_content.py
 !port/monkey.sh
 !port/monkey.py
 !port/src/

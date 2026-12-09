@@ -24,6 +24,13 @@ Install [MSYS2](https://www.msys2.org), open its **CLANG64** window, and:
 
 This makes a `Kid Pix Studio` shortcut here. Ctrl does what Command did.
 
+## What is not in this repository
+No disc, no file from it, nothing extracted from it and nothing translated from it: the build makes
+those on your machine from your own disc. `port/check_content.py` refuses such files (disc images,
+Mac resource forks, movies, pictures, sounds, built programs, the converter's output) and runs on every
+push and pull request, and as a local pre-commit check. Please run `python port/check_content.py --staged`
+before you commit.
+
 ## Test
     ./check.sh              # Kid Pix, headless
     tests/hops.sh           # switch between programs
