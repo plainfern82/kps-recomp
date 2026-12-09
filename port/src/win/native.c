@@ -151,13 +151,23 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp){
     return r;
 }
 
+/* Where the window is, counting the frame and the menu bar, so the next program's window lands on it. */
+int native_window_rect(int *r){
+    RECT w; if(!window || !GetWindowRect(window, &w)) return 0;
+    r[0] = w.left; r[1] = w.top; r[2] = w.right - w.left; r[3] = w.bottom - w.top; return 1;
+}
+void native_window_place(void *sdl_window, const int *r){
+    SDL_SysWMinfo info; SDL_VERSION(&info.version);
+    if(SDL_GetWindowWMInfo((SDL_Window *)sdl_window, &info) && info.subsystem == SDL_SYSWM_WINDOWS)
+        SetWindowPos(info.info.win.window, NULL, r[0], r[1], r[2], r[3], SWP_NOZORDER | SWP_NOACTIVATE);
+}
 void native_window_ready(void *sdl_window){
     SDL_SysWMinfo info; SDL_VERSION(&info.version);
     if(!SDL_GetWindowWMInfo((SDL_Window *)sdl_window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return;
     window = info.info.win.window;
     SDL_SetWindowsMessageHook((SDL_WindowsMessageHook)hook, NULL);
     if(!bar_brush){ bar_brush = CreateSolidBrush(RGB(43, 43, 43)); hot_brush = CreateSolidBrush(RGB(70, 70, 70)); }
-    if(!sdl_proc) sdl_proc = (WNDPROC)SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)proc);
+    sdl_proc = (WNDPROC)SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)proc);   /* every new window */
     apply_theme();
 }
 

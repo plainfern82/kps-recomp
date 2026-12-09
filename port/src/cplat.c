@@ -123,6 +123,9 @@ int plat_open(const char *title, int scale){
         win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 720,
                                SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
         if(!win) return 1;
+#ifdef _WIN32
+        if(kp_host->ww > 0){ native_window_place(win, kp_host->rect); if(kp_host->wmax) SDL_MaximizeWindow(win); }
+#endif
         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "best");
         ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED);
         if(!ren) ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
@@ -197,6 +200,17 @@ void plat_handoff(void){
     const char *s = getenv("MRSHOT"); if(s && tex) write_ppm(s);
     SDL_SetCursor(SDL_GetDefaultCursor());
     if(tex) SDL_DestroyTexture(tex); tex = NULL;
+#ifdef _WIN32
+    /* Windows stops delivering mouse messages to a window that outlives the library
+     * that made it, so each program gets its own, where the last one was. */
+    if(win){
+        kp_host->wmax = (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) != 0;
+        if(kp_host->wmax) SDL_RestoreWindow(win);
+        kp_host->ww = native_window_rect(kp_host->rect) ? 1 : 0;
+        if(ren) SDL_DestroyRenderer(ren);
+        SDL_DestroyWindow(win); win = NULL; ren = NULL; kp_host->win = kp_host->ren = NULL;
+    }
+#endif
 }
 
 void plat_shutdown(void){

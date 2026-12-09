@@ -1,7 +1,7 @@
 /* host.h - what stays alive while the Studio's programs come and go: one
  * process, one window. Each program is a library loaded into it. */
 #include <setjmp.h>
-typedef struct { jmp_buf back; char next[32]; void *win, *ren; } KPHost;
+typedef struct { jmp_buf back; char next[32]; void *win, *ren; int ww, wmax, rect[4]; } KPHost;
 #ifdef _WIN32
 #define KP_LIB ".dll"
 #else
