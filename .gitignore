@@ -4,6 +4,7 @@
 *
 !.gitignore
 !README.md
+!setup.py
 !patches/
 !patches/macrecomp.patch
 !port/

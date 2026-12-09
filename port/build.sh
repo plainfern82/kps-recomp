@@ -3,8 +3,9 @@
 #   ./build.sh [--lift] [program ...]     programs are listed in apps.txt; default: those already translated
 set -e
 export PATH=/opt/homebrew/bin:$PATH
-cd "$(dirname "$0")"; K=$HOME/Games/kidpix; MR=$K/tools/macrecomp; PY=$K/venv/bin/python
+cd "$(dirname "$0")"; K=$(cd .. && pwd); MR=$K/tools/macrecomp; PY=$K/venv/bin/python
 [ -d work/forks ] || $PY -I $MR/tools/extract_resources.py $K/original/studio.iso -o work --file "/Source/Kid Pix" --forks work/forks
+[ -f work/forks/manifest.tsv ] || python3 src/files.py
 [ -d work/movies ] || python3 src/movies.py
 lift=; [ "$1" = "--lift" ] && { lift=1; shift; }
 apps="$*"

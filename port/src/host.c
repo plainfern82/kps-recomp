@@ -17,8 +17,11 @@ int main(int argc, char **argv){
     const char *base = strrchr(argv[0], '/'); base = base ? base + 1 : argv[0];
     char name[32]; snprintf(name, sizeof name, "%s", base);
     if(strstr(argv[0], ".app/Contents/MacOS/")){          /* from Finder or the Dock */
-        char dir[1024]; snprintf(dir, sizeof dir, "%s/Games/kidpix/port", getenv("HOME"));
-        if(chdir(dir)){ perror(dir); return 1; }
+        char note[1200], dir[1024] = "";                  /* make-app.sh left the folder in Resources */
+        snprintf(note, sizeof note, "%.*s/../Resources/port.txt", (int)(base - 1 - argv[0]), argv[0]);
+        FILE *f = fopen(note, "r");
+        if(f){ if(fgets(dir, sizeof dir, f)) dir[strcspn(dir, "\n")] = 0; fclose(f); }
+        if(chdir(dir)){ fprintf(stderr, "cannot find the port folder \"%s\"\n", dir); return 1; }
         if(!isatty(2) && freopen("last-run.log", "w", stderr)) dup2(2, 1);
         snprintf(name, sizeof name, "studio");
     }
