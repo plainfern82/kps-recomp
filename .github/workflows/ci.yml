@@ -1,6 +1,8 @@
 name: CI
 
 # Everything here runs without a disc. What needs one (check.sh, hops.sh, monkey.sh) is run by hand; see CONTRIBUTING.md.
+# macOS and Windows are compile-checked. Linux is planned: it needs its own system font and menus first, and a Linux
+# compile job should be added with them.
 on:
   push:
     branches: [dev, main]
@@ -41,15 +43,6 @@ jobs:
           for t in lift68k find_entries scan_traps extract_resources; do python tools/macrecomp/tools/test_$t.py; done
       - name: Our tests
         run: python -m unittest discover -s port/tests -p 'test_*.py' -v
-      - name: Toolbox layer compiles
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libsdl2-dev clang
-          MR=tools/macrecomp
-          for f in port/src/*.c; do
-            clang -fsyntax-only -std=gnu11 -w -Werror=implicit-function-declaration -I$MR/include -DMACRECOMP_SDL \
-              -DMACRECOMP_NO_TRAP_STUB -DQD_W=640 -DQD_H=480 -Iport/src -I$MR/runtime $(pkg-config --cflags sdl2) "$f"
-          done
 
   macos:
     runs-on: macos-latest
@@ -77,4 +70,38 @@ jobs:
           for f in port/src/*.c port/src/cnative.m; do
             clang -fsyntax-only -std=gnu11 -w -Werror=implicit-function-declaration -I$MR/include -DMACRECOMP_SDL \
               -DMACRECOMP_NO_TRAP_STUB -DQD_W=640 -DQD_H=480 -Iport/src -I$MR/runtime $(pkg-config --cflags sdl2) "$f"
+          done
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: false
+          install: git mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-SDL2 mingw-w64-clang-x86_64-pkgconf
+      - name: Check out (this repository uses SHA-256 object ids, which actions/checkout cannot fetch)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=$auth" fetch -q origin '+refs/heads/*:refs/remotes/origin/*' "$GITHUB_REF"
+          git checkout -q "$GITHUB_SHA"
+      - name: Toolbox layer and Windows menus compile
+        run: |
+          commit=$(sed -n 's/^COMMIT = "\(.*\)"/\1/p' setup.py)
+          git clone -q https://github.com/sp00nznet/macrecomp tools/macrecomp
+          git -C tools/macrecomp checkout -q "$commit"
+          git -C tools/macrecomp apply ../../patches/macrecomp.patch
+          MR=tools/macrecomp
+          sdl=$(pkg-config --cflags sdl2 | sed 's/-Dmain=SDL_main//')
+          for f in $(ls port/src/*.c | grep -v csysfont.c) port/src/win/native.c port/src/win/font.c; do
+            clang -fsyntax-only -std=gnu11 -w -Werror=implicit-function-declaration -I$MR/include -DMACRECOMP_SDL \
+              -DMACRECOMP_NO_TRAP_STUB -DQD_W=640 -DQD_H=480 -Iport/src -I$MR/runtime $sdl -DSDL_MAIN_HANDLED \
+              -include port/src/win/compat.h "$f"
           done

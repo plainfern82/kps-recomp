@@ -28,6 +28,10 @@ Install [MSYS2](https://www.msys2.org), open its **CLANG64** window, and:
 
 This makes a `Kid Pix Studio` shortcut here. Ctrl does what Command did.
 
+## Platforms
+macOS and Windows 11. **Linux is planned.** It needs a Linux version of the system font and of the menus and boxes (the
+parts that are native on the other two); the rest is portable. Help welcome.
+
 ## Contributing
 Work lands on `dev`; `main` moves only when `dev` has passed CI and the checks by hand. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for what to run, and [docs/bringup.md](docs/bringup.md) for the problems
