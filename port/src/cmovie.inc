@@ -11,7 +11,7 @@ typedef struct {
     int w, hgt, nframes, shown, active, playing;
     uint8_t *frames; int16_t *pcm; size_t npcm;
     double time, rate; uint32_t at; int volume;
-    uint8_t *cube;
+    uint8_t *cube, *rgb;          /* rgb: the frames in full colour, for the screen */
 } Movie_;
 static Movie_ movs[MAXMOV];
 static char mov_path[600];                  /* chosen by OpenMovieFile */
@@ -72,10 +72,21 @@ static int mov_load(Movie_ *m, const char *path){
         m->cube = malloc(32768);
         for(int i = 0; i < 32768; i++) m->cube[i] = rgb2i((i >> 10) * 255 / 31, ((i >> 5) & 31) * 255 / 31, (i & 31) * 255 / 31);
     }
+    /* The 256-colour copy (pasting, drawing off screen) is dithered, as a
+     * 256-colour Mac did; colours the palette has exactly are left alone. */
+    static const int bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
     m->frames = malloc(fsz * m->nframes);
-    for(size_t i = 0; i < fsz * m->nframes; i++)
-        m->frames[i] = m->cube[(rgb[3*i] >> 3) << 10 | (rgb[3*i+1] >> 3) << 5 | rgb[3*i+2] >> 3];
-    free(rgb);
+    for(size_t i = 0; i < fsz * m->nframes; i++){
+        const uint8_t *c = rgb + 3 * i;
+        int v = m->cube[(c[0] >> 3) << 10 | (c[1] >> 3) << 5 | c[2] >> 3];
+        if(memcmp(clut[v], c, 3)){
+            int d = (bayer[(i % fsz) / m->w & 3][(i % fsz) % m->w & 3] * 2 - 15) * 51 / 32, t[3];
+            for(int k = 0; k < 3; k++){ t[k] = c[k] + d; t[k] = t[k] < 0 ? 0 : t[k] > 255 ? 255 : t[k]; }
+            v = m->cube[(t[0] >> 3) << 10 | (t[1] >> 3) << 5 | t[2] >> 3];
+        }
+        m->frames[i] = (uint8_t)v;
+    }
+    m->rgb = rgb;
 
     snprintf(cmd, sizeof cmd, "%s -v error -i " QUOTE "%s" QUOTE " -vn -f s16le -ac 1 -ar 44100 - " NOERR, ff_tool("ffmpeg"), path);
     m->pcm = (int16_t *)slurp(cmd, &n); m->npcm = n / 2;
@@ -121,7 +132,9 @@ static void mov_draw(Movie_ *m){
     clip_begin(0);
     for(int y = c.top; y < c.bottom; y++) for(int x = c.left; x < c.right; x++){
         if(m->clip && !mask_at(&clip, x, y)) continue;
-        px_put(&s, x, y, src[(size_t)((y - b.top) * m->hgt / bh) * m->w + (x - b.left) * m->w / bw]);
+        size_t at = (size_t)((y - b.top) * m->hgt / bh) * m->w + (x - b.left) * m->w / bw;
+        px_put(&s, x, y, src[at]);
+        if(s.base == g_screen) movie_colour(x - s.b.left, y - s.b.top, src[at], m->rgb + 3 * ((size_t)f * m->w * m->hgt + at));
     }
     clip_done(); free(clip.m);
     set_port(keep);
@@ -130,7 +143,8 @@ static void mov_draw(Movie_ *m){
 
 static void mov_dispose(Movie_ *m){
     csound_movie(NULL, 0, 0, 0);
-    free(m->frames); free(m->pcm); free(m->cube);
+    free(m->frames); free(m->pcm); free(m->cube); free(m->rgb);
+    movie_colour_off();
     memset(m, 0, sizeof *m);
 }
 
@@ -161,13 +175,13 @@ static void quicktime_trap(void){
     case 0xD5: (void)pop16(); ret16(0); break;                                           /* CloseMovieFile */
     case 0x23: { MOV; if(m) mov_dispose(m); } break;                                     /* DisposeMovie */
     case 0xF9: { uint32_t r = pop32(); MOV; if(m) wrect(r, m->box); } break;             /* GetMovieBox */
-    case 0xFA: { uint32_t r = pop32(); MOV; if(m){ m->box = rrect(r); m->shown = -1; } } break;
+    case 0xFA: { uint32_t r = pop32(); MOV; if(m){ m->box = rrect(r); m->shown = -1; movie_colour_off(); } } break;
     case 0x16: { (void)pop32(); uint32_t port = pop32(); MOV; if(m) m->port = port ? port : the_port(); } break;
     case 0xFD: { uint32_t rgn = pop32(); MOV;                                            /* SetMovieDisplayClipRgn */
         if(m){ if(!rgn) m->clip = 0; else { if(!m->clip) m->clip = mr_new_handle(10); rgn_copy(rgn, m->clip); } m->shown = -1; } } break;
     case 0x100: { MOV; uint32_t h = 0;                                                   /* GetMovieBoundsRgn */
         if(m){ h = mr_new_handle(10); rgn_set(h, m->box); } ret32(h); } break;
-    case 0x09: { int on = pop16() >> 8; MOV; if(m) m->active = on != 0; } break;
+    case 0x09: { int on = pop16() >> 8; MOV; if(m){ m->active = on != 0; if(!on) movie_colour_off(); } } break;
     case 0x06: (void)pop32(); (void)pop32(); (void)pop32(); ret16(0); break;             /* PrerollMovie */
     case 0x0B: { MOV; if(m) mov_run(m, 1, 1.0); } break;
     case 0x0C: { MOV; if(m) mov_run(m, 0, m->rate); } break;

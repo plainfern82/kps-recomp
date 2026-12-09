@@ -60,6 +60,19 @@ static void rgn_set(uint32_t h, Rect r){ if(h){ m68k_w16(deref(h), 10); wrect(de
 
 /* ================= colour ================= */
 static uint8_t clut[256][3];
+/* Movies are shown in full colour: wherever the screen still holds the pixel a
+ * movie put there, the movie's true colour goes out instead. (A change from the
+ * original, which was limited to 256.) Anything drawn over it wins. */
+static uint32_t movie_rgb[QD_W * QD_H];
+static int16_t movie_idx[QD_W * QD_H];
+static int movie_shown;
+static void movie_colour_off(void){ movie_shown = 0; }
+static void movie_colour(int x, int y, int idx, const uint8_t *c){
+    if(x < 0 || y < 0 || x >= QD_W || y >= QD_H) return;
+    if(!movie_shown){ memset(movie_idx, 0xFF, sizeof movie_idx); movie_shown = 1; }     /* -1: none */
+    movie_idx[y * QD_W + x] = (int16_t)idx;
+    movie_rgb[y * QD_W + x] = 0xFF000000u | c[0] << 16 | c[1] << 8 | c[2];
+}
 static uint8_t inv[32][32][32];
 static void build_clut(void){
     static const uint8_t cube[6] = { 0xFF,0xCC,0x99,0x66,0x33,0x00 };
@@ -860,6 +873,7 @@ static uint32_t make_window(uint32_t storage, Rect g, int visible, uint32_t refc
 }
 static void close_window(uint32_t w){
     int i = win_find(w); if(i < 0) return;
+    movie_colour_off();
     memmove(&wins[i], &wins[i+1], (nwins - i - 1) * sizeof wins[0]); nwins--;
     if(the_port() == w) set_port(nwins ? wins[0].w : g_wport);
     for(int k = 0; k < nwins; k++) win_dirty(wins[k].w);
@@ -1055,6 +1069,7 @@ static void init_screen(void){
 void cqd_frame(uint32_t *out){
     const uint8_t *s = M.mem + g_screen;
     for(int i = 0; i < QD_W * QD_H; i++){ const uint8_t *c = clut[s[i]]; out[i] = 0xFF000000u | c[0] << 16 | c[1] << 8 | c[2]; }
+    if(movie_shown) for(int i = 0; i < QD_W * QD_H; i++) if(movie_idx[i] == s[i]) out[i] = movie_rgb[i];
 }
 
 static int gestalt(uint32_t sel, uint32_t *out){
