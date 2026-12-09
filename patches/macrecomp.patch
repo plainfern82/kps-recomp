@@ -203,7 +203,7 @@ index 6972128..02fae67 100644
 +    uint32_t p=heap_alloc(n?n:4); if(!h||!p) return;
 +    memcpy(M.mem+p,data,n); m68k_w32(h,p); hsz_set(h,n); }
 diff --git a/tools/lift68k.py b/tools/lift68k.py
-index c25d302..3796320 100644
+index c25d302..da8a58c 100644
 --- a/tools/lift68k.py
 +++ b/tools/lift68k.py
 @@ -170,6 +170,8 @@ def indirect_call(tok):
@@ -244,7 +244,70 @@ index c25d302..3796320 100644
          bit = f"({a.r}%{modw})" if a.imm is None else f"{a.imm%modw}"
          C.extend(b.pre)
          C.append(f"M.z=(({b.r}>>{bit})&1)==0;")
-@@ -707,6 +717,30 @@ def looks_like_prologue(code, off):
+@@ -560,6 +570,35 @@ def odd_branch_target(ins):
+     return bool(m) and (int(m.group(1), 16) & 1)
+ 
+ 
++SWITCH_TABLES = {}          # table offset -> (end of table, case offsets)
++
++def switch_tables(code):
++    """The MPW switch: `move.w T(pc,Dn.w),Dn` / `jmp B(pc,Dn.w)`, the table of
++    word offsets from B sitting right after the jmp. Found from the bytes over
++    the whole segment, since the table must be known before function starts are
++    chosen: decoded as instructions it swallows the first case, and junk that
++    looks like a branch can put a start inside it. The table ends where the
++    first case it points at begins."""
++    found = {}
++    word = lambda at: int.from_bytes(code[at:at+2], "big")
++    for at in range(0, len(code) - 9, 2):
++        op = word(at)
++        if op & 0xF1FF != 0x303B or word(at+4) != 0x4EFB: continue
++        reg, src, jmp = op >> 9 & 7, word(at+2), word(at+6)
++        if src >> 8 != reg << 4 or jmp >> 8 != reg << 4: continue
++        s8 = lambda v: (v & 0xFF) - 256 if v & 0x80 else v & 0xFF
++        tab, base = at + 2 + s8(src), at + 6 + s8(jmp)
++        if tab != at + 8: continue
++        p, stop, targets = tab, len(code), []
++        while p + 1 < stop and len(targets) < 512:
++            t = base + int.from_bytes(code[p:p+2], "big", signed=True)
++            if t & 1 or not 0 <= t < len(code): break
++            targets.append(t); p += 2
++            if t >= tab + 2: stop = min(stop, t)
++        if targets: found[tab] = (p, targets)
++    return found
++
++
+ def decode_stream(code, start, end, resync):
+     """Linear decode of [start,end), re-synchronised at known branch targets.
+ 
+@@ -575,6 +614,9 @@ def decode_stream(code, start, end, resync):
+     recorded as data and the decode resumes there."""
+     stream=[]; pc=start
+     while pc<end:
++        if pc in SWITCH_TABLES:
++            stop,targets=SWITCH_TABLES[pc]
++            stream.append(("table",pc,targets)); pc=stop; continue
+         ins=disasm_one(code,pc)
+         if ins is None or ins.address!=pc:
+             stream.append(("trapdata",pc,bytes(code[pc:pc+2]))); pc+=2; continue
+@@ -614,6 +656,7 @@ def _targets_of(stream):
+         elif it[0]=="dispatch":
+             for _,h in it[2]: t.add(h)
+             if it[4] is not None: t.add(it[4])
++        elif it[0]=="table": t.update(it[2])
+     STAT.clear(); STAT.update(saved)
+     return t
+ 
+@@ -655,6 +698,8 @@ def lift_function(code, seg, start, end):
+         L.append("   default: m68k_entry_miss(entry); return; }")
+     emitted=set(); last_term=True
+     for it in stream:
++        if it[0]=="table":
++            L.append(f"  /* {it[1]:04x} switch table: {len(it[2])} cases */"); continue
+         if it[0]=="dispatch":
+             _,addr,entries,tend,defh,kind=it
+             selexpr = "(int32_t)DL(0)" if kind=="long" else "(int16_t)DW(0)"
+@@ -707,6 +752,30 @@ def looks_like_prologue(code, off):
      return 0x4E50 <= w <= 0x4E57 or w == 0x48E7
  
  
@@ -275,7 +338,16 @@ index c25d302..3796320 100644
  def confirm_starts(code, offs, trusted):
      """Drop candidate starts that do not land on an instruction boundary.
  
-@@ -771,6 +805,7 @@ def main():
+@@ -752,6 +821,8 @@ def main():
+     a=ap.parse_args(); os.makedirs(a.out,exist_ok=True)
+     raw=open(a.segfile,"rb").read(); code=raw[4:]     # skip 4-byte seg header
+     jt=json.load(open(a.jt))
++    SWITCH_TABLES.clear(); SWITCH_TABLES.update(switch_tables(code))
++    in_table=lambda x: any(t-4 <= x < stop for t,(stop,_) in SWITCH_TABLES.items())   # and its jmp
+     # function starts = jump-table entries for this segment + every intra-segment
+     # bsr/jsr call target (local subroutines that have no jump-table entry).
+     starts={e["offset"] for e in jt["entries"] if e["thunk"] and e["segment"]==a.seg}
+@@ -771,6 +842,7 @@ def main():
              bm=re.search(r"\$([0-9a-fA-F]+)\s*$", op)       # trailing bare-hex branch target
              if bm: branches.append((ins.address, int(bm.group(1),16)))
  
@@ -283,8 +355,12 @@ index c25d302..3796320 100644
      for tok in a.entry.split(","):
          if tok.strip(): starts.add(int(tok,0))
      # refine: any branch whose target lands in a *different* function than the
-@@ -795,13 +830,15 @@ def main():
-     offs=sorted(x for x in starts if x<len(code) and not(x&1))
+@@ -792,16 +864,18 @@ def main():
+     # instruction after it decodes as garbage, which then runs as if it were the
+     # program. Drop them.
+     dropped=sorted(x for x in starts if x<len(code) and (x&1))
+-    offs=sorted(x for x in starts if x<len(code) and not(x&1))
++    offs=sorted(x for x in starts if x<len(code) and not(x&1) and not in_table(x))
      # Second filter, same argument as the first: reject a start whose stream
      # decodes to addressing modes a 68000 does not have.
 -    notcode=[x for x in offs if not_68000(code, x)]

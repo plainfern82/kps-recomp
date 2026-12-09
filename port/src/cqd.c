@@ -879,16 +879,17 @@ static void close_window(uint32_t w){
     for(int k = 0; k < nwins; k++) win_dirty(wins[k].w);
 }
 
-/* The Studio's opening picture sits on a white screen; carry its green out to
- * the edges. (A change from the original.) */
-static void splash_surround(Rect to){
-    if(strcmp(app_build, "studio") || to.right - to.left != 410 || to.bottom - to.top != 437) return;
-    Surf p = port_surf(), s = screen_surf();
+/* The Studio's opening picture and Wacky TV's set sit on a white screen; carry
+ * their own background out to the edges. (A change from the original.) */
+static void splash_surround(Surf p, Rect to){
+    int w = to.right - to.left, h = to.bottom - to.top;
+    if(!(!strcmp(app_build, "studio") && w == 410 && h == 437) && !(!strcmp(app_build, "wackytv") && w == 522 && h == 383)) return;
+    Surf s = screen_surf();
     if(p.base != g_screen) return;
     int l = to.left - p.b.left, t = to.top - p.b.top, r = to.right - p.b.left, b = to.bottom - p.b.top;
-    int green = px_get(&s, l + 3, b - 3);
+    int colour = px_get(&s, l + 3, b - 3);
     for(int y = 0; y < QD_H; y++) for(int x = 0; x < QD_W; x++)
-        if(y < t || y >= b || x < l || x >= r) px_put(&s, x, y, green);
+        if(y < t || y >= b || x < l || x >= r) px_put(&s, x, y, colour);
 }
 
 /* ---- dialogs: the DITL model is dialog.c's, the rest is cdialog.inc ---- */
@@ -904,6 +905,24 @@ static void write_event(uint32_t evp, int what, uint32_t msg, int h, int v){
     m68k_w16(evp+14, (plat_button() ? 0 : 0x80) | (what == 3 || what == 5 ? plat_key_modifiers() : plat_modifiers()));
 }
 static struct { int valid, what, msg, h, v; } peek;
+/* Hand the window to another of the programs; does not return. */
+static void switch_to(const char *build){
+    if(!strcmp(app_build, "studio")){ setenv("KPSTUDIO", "1", 1); unsetenv("KPRETURN"); }
+    else setenv("KPRETURN", "1", 1);                     /* the only other place to go is back */
+    const char *next = getenv("KPSCRIPT2");          /* tests: the next program's script */
+    if(next) setenv("KPSCRIPT", next, 1); else unsetenv("KPSCRIPT");
+    for(int k = 2; k < 12; k++){                     /* ... and the ones after it */
+        char at[16], after[16]; snprintf(at, sizeof at, "KPSCRIPT%d", k); snprintf(after, sizeof after, "KPSCRIPT%d", k + 1);
+        const char *v = getenv(after); if(v) setenv(at, v, 1); else unsetenv(at);
+    }
+    fprintf(stderr, "[launch] -> build/%s\n", build);
+    snprintf(kp_host->next, sizeof kp_host->next, "%s", build);
+    csound_shutdown();
+    plat_handoff();
+    fflush(NULL);
+    free(M.mem);
+    longjmp(kp_host->back, 1);
+}
 /* _Launch: the Studio's programs start one another. Each is its own library, so
  * the host (host.c) swaps this one for the other. A0 is a LaunchParamBlockRec. */
 static void launch(void){
@@ -915,27 +934,13 @@ static void launch(void){
     if(spec){ int n = m68k_r8(spec + 6); if(n > 63) n = 63; for(int i = 0; i < n; i++) name[i] = (char)m68k_r8(spec + 7 + i); name[n] = 0; }
     fprintf(stderr, "[launch] \"%s\"\n", name);
     if(!name[0]){ plat_shutdown(); exit(0); }             /* nowhere to go back to: this is a quit */
-    if(!strcmp(app_build, "studio")){ setenv("KPSTUDIO", "1", 1); unsetenv("KPRETURN"); }
-    else setenv("KPRETURN", "1", 1);                     /* the only other place to go is back */
     for(int i = 0; i < (int)(sizeof known / sizeof *known); i++){
         size_t len = strlen(known[i].mac);               /* exact, give or take a trailing (TM) */
         if(strncmp(name, known[i].mac, len)) continue;
         if(name[len] && !((unsigned char)name[len] == 0xAA && !name[len + 1])) continue;
         char path[64]; snprintf(path, sizeof path, "build/%s" KP_LIB, known[i].build);
         if(access(path, R_OK)) break;
-        const char *next = getenv("KPSCRIPT2");          /* tests: the next program's script */
-        if(next) setenv("KPSCRIPT", next, 1); else unsetenv("KPSCRIPT");
-        for(int k = 2; k < 12; k++){                     /* ... and the ones after it */
-            char at[16], after[16]; snprintf(at, sizeof at, "KPSCRIPT%d", k); snprintf(after, sizeof after, "KPSCRIPT%d", k + 1);
-            const char *v = getenv(after); if(v) setenv(at, v, 1); else unsetenv(at);
-        }
-        fprintf(stderr, "[launch] -> build/%s\n", known[i].build);
-        snprintf(kp_host->next, sizeof kp_host->next, "%s", known[i].build);
-        csound_shutdown();
-        plat_handoff();
-        fflush(NULL);
-        free(M.mem);
-        longjmp(kp_host->back, 1);
+        switch_to(known[i].build);
     }
     fprintf(stderr, "[launch] not ported yet\n");
     M.d[0] = (uint32_t)-43;
@@ -1149,6 +1154,8 @@ static int trap_one(uint16_t raw, uint16_t w){
     if(region_trap(w)){ return 1; }
     if(menu_trap(w)) return 1;
     if(w == 0xA9F2){ launch(); return 1; }
+    /* ExitToShell (Wacky TV's goodbye hand): from the Studio that means back to it */
+    if(w == 0xA9F4 && getenv("KPSTUDIO") && strcmp(app_build, "studio")){ fprintf(stderr, "[launch] exit -> studio\n"); switch_to("studio"); }
     if(w == 0xA9EA){ standard_file(); return 1; }
     if(getenv("KPFILES") && (w == 0xA00C || w == 0xA000 || w == 0xA00A || w == 0xA997 || w == 0xA81A || w == 0xA060)){
         uint32_t n = (w == 0xA997) ? m68k_r32(SP) : m68k_r32(M.a[0] + 18);
@@ -1286,7 +1293,7 @@ static int trap_one(uint16_t raw, uint16_t w){
         Surf s = surf_bits(sb), d = surf_bits(db); Rect c = dest_clip(&d);
         if(mrgn) c = rsect(c, rgn_box(mrgn));
         if(rec.h) record_bits(s, rrect(sr), rrect(dr), mode);
-        else { clip_begin(mrgn); copy_bits(s, d, rrect(sr), rrect(dr), mode, c, NULL, s.b); clip_done(); } } return 1;
+        else { clip_begin(mrgn); copy_bits(s, d, rrect(sr), rrect(dr), mode, c, NULL, s.b); clip_done(); splash_surround(d, rrect(dr)); } } return 1;
     case 0xA817: { uint32_t dr = pop32(), mr = pop32(), sr = pop32(), db = pop32(), mb = pop32(), sb = pop32();   /* CopyMask */
         Surf s = surf_bits(sb), m = surf_bits(mb), d = surf_bits(db);
         copy_bits(s, d, rrect(sr), rrect(dr), 0, dest_clip(&d), &m, rrect(mr)); } return 1;
@@ -1312,7 +1319,7 @@ static int trap_one(uint16_t raw, uint16_t w){
         Surf s = surf_bits(sb), d = surf_bits(db); flood(&s, rrect(sr), sh, sv, &d, rrect(dr), 0); } return 1;   /* SeedCFill */
     case 0xAA4F: { SP += 4; uint32_t proc = pop32(), rgb = pop32(), dr = pop32(), sr = pop32(), db = pop32(), sb = pop32();   /* CalcCMask */
         Surf s = surf_bits(sb), d = surf_bits(db); calc_cmask(&s, &d, rrect(sr), rrect(dr), rgb, proc); } return 1;
-    case 0xA8F6: { uint32_t dr = pop32(), pic = pop32(); Rect to = rrect(dr); draw_picture(scrap_spooled(pic), to); splash_surround(to); } return 1;
+    case 0xA8F6: { uint32_t dr = pop32(), pic = pop32(); Rect to = rrect(dr); draw_picture(scrap_spooled(pic), to); splash_surround(port_surf(), to); } return 1;
     case 0xA8F3: { Rect r = rrect(pop32()); ret32(open_picture(r)); } return 1;    /* OpenPicture */
     case 0xA8F4: close_picture(); return 1;
     case 0xA8F5: (void)pop32(); return 1;                                          /* KillPicture */

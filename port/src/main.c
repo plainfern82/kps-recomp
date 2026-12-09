@@ -139,6 +139,11 @@ void kp_main(KPHost *host, const char *work){
     toolbox_init();
     cqd_init();
     m68k_w32(0x904, A5_BASE);            /* CurrentA5 */
+    /* The list of mounted volumes: the one we have. The other programs walk it
+     * looking for the CD before they will read the disc's libraries. */
+    m68k_w32(0x358, 0x1E00); m68k_w32(0x35C, 0x1E00);        /* VCBQHdr */
+    m68k_w16(0x1E00 + 8, 0x4244);                            /* vcbSigWord */
+    m68k_w16(0x1E00 + 78, 0xFFFF);                           /* vcbVRefNum -1, vcbVN empty */
     m68k_w32(0x908, A5_BASE - below);    /* CurStackBase: bottom of the globals */
 
     snprintf(path, sizeof path, "%s/rsrc", app_dir);
