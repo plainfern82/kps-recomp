@@ -8,7 +8,15 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out (this repository uses SHA-256 object ids, which actions/checkout cannot fetch)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=$auth" fetch -q origin '+refs/heads/*:refs/remotes/origin/*' "$GITHUB_REF"
+          git checkout -q "$GITHUB_SHA"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
