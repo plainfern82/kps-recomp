@@ -24,6 +24,11 @@ Install [MSYS2](https://www.msys2.org), open its **CLANG64** window, and:
 
 This makes a `Kid Pix Studio` shortcut here. Ctrl does what Command did.
 
+## Contributing
+Work lands on `dev`; `main` moves only when `dev` has passed CI and the checks by hand. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for what to run, and [docs/bringup.md](docs/bringup.md) for the problems
+already met and solved.
+
 ## What is not in this repository
 No disc, no file from it, nothing extracted from it and nothing translated from it: the build makes
 those on your machine from your own disc. `port/check_content.py` refuses such files (disc images,

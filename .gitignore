@@ -4,9 +4,15 @@
 *
 !.gitignore
 !README.md
+!CONTRIBUTING.md
+!NOTICE.md
+!docs/
+!docs/bringup.md
 !.github/
 !.github/workflows/
+!.github/pull_request_template.md
 !.github/workflows/content-guard.yml
+!.github/workflows/ci.yml
 !setup.py
 !patches/
 !patches/macrecomp.patch

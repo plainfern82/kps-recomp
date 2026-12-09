@@ -2,7 +2,7 @@
 
 Runs in CI on every push and pull request, and locally as the pre-commit hook.
 With no arguments it checks every tracked file; with --staged it checks the files
-staged for the next commit.
+staged for the next commit; with --history it checks every file in every commit.
 
 Standard library only, so it runs before any environment is set up.
 """
@@ -44,7 +44,8 @@ def list_files(staged: bool) -> list[Path]:
     return [Path(p) for p in out.decode("utf-8").split("\0") if p]
 
 
-def problems_for(path: Path) -> list[str]:
+def problems_for_bytes(path: Path, size: int, data: bytes | None) -> list[str]:
+    """Everything wrong with one file; data is None when it could not be read."""
     found = []
     if path.suffix.lower() in BLOCKED_SUFFIXES:
         found.append(f"blocked file type {path.suffix}")
@@ -52,13 +53,11 @@ def problems_for(path: Path) -> list[str]:
         found.append("inside a folder the build makes from the disc")
     if path.name in BLOCKED_NAMES:
         found.append("a file the build makes from the disc")
-    if not path.is_file():
-        return found
-    size = path.stat().st_size
     if size > MAX_BYTES:
         found.append(f"{size // 1024} KiB, over the {MAX_BYTES // 1024} KiB limit")
         return found
-    data = path.read_bytes()
+    if data is None:
+        return found
     if GENERATED_MARKER.encode() in data:
         found.append("translated from game code")
     for at, magic, what in MAGIC:
@@ -67,13 +66,49 @@ def problems_for(path: Path) -> list[str]:
     return found
 
 
+def problems_for(path: Path) -> list[str]:
+    if not path.is_file():
+        return problems_for_bytes(path, 0, None)
+    return problems_for_bytes(path, path.stat().st_size, path.read_bytes())
+
+
+def history_problems() -> list[tuple[str, str, str]]:
+    """Every file in every commit on every branch: deleting a file from the latest commit does not
+    un-publish it. Returns (commit, path, problem)."""
+    out = []
+    commits = subprocess.run(["git", "rev-list", "--all"], check=True, capture_output=True, text=True).stdout.split()
+    seen = set()
+    for commit in commits:
+        tree = subprocess.run(["git", "ls-tree", "-r", "-l", "-z", commit], check=True, capture_output=True).stdout
+        for entry in tree.decode("utf-8", errors="replace").split("\0"):
+            if not entry:
+                continue
+            meta, name = entry.split("\t", 1)
+            _mode, _kind, sha, size = meta.split(None, 3)
+            if (sha, name) in seen:
+                continue
+            seen.add((sha, name))
+            size = int(size) if size.strip() != "-" else 0
+            data = None
+            if size <= MAX_BYTES:
+                data = subprocess.run(["git", "cat-file", "blob", sha], check=True, capture_output=True).stdout
+            for problem in problems_for_bytes(Path(name), size, data):
+                out.append((commit[:10], name, problem))
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--staged", action="store_true", help="check staged files only")
+    parser.add_argument("--history", action="store_true", help="check every file in every commit")
     args = parser.parse_args()
 
     failed = False
-    for path in list_files(args.staged):
+    if args.history:
+        for commit, name, problem in history_problems():
+            print(f"{commit} {name}: {problem}")
+            failed = True
+    for path in ([] if args.history else list_files(args.staged)):
         for problem in problems_for(path):
             print(f"{path}: {problem}")
             failed = True

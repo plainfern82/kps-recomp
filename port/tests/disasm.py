@@ -1,4 +1,4 @@
-# tests/dis.py APPDIR SEG START [BYTES] - disassemble a stretch of a program's code
+# tests/disasm.py APPDIR SEG START [BYTES] - disassemble a stretch of a program's code
 import sys, capstone, json
 import os; T = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../tools/macrecomp/tools/traps.json')))['traps']
 d = open('%s/code/CODE_%s.bin' % (sys.argv[1], sys.argv[2]), 'rb').read()[4:]

@@ -1,0 +1,65 @@
+name: CI
+
+# Everything here runs without a disc. What needs one (check.sh, hops.sh, monkey.sh) is run by hand; see CONTRIBUTING.md.
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Content guard over all history
+        run: python port/check_content.py --history
+      - name: Scripts parse
+        run: |
+          python -m py_compile setup.py port/check_content.py port/monkey.py port/src/*.py port/tests/*.py
+          for f in port/*.sh port/tests/*.sh; do bash -n "$f"; done
+      - name: Converter at the pinned commit, with our patch
+        run: |
+          pip install capstone==5.0.9 machfs==1.3 macresources==1.2
+          commit=$(sed -n 's/^COMMIT = "\(.*\)"/\1/p' setup.py)
+          git clone -q https://github.com/sp00nznet/macrecomp tools/macrecomp
+          git -C tools/macrecomp checkout -q "$commit"
+          git -C tools/macrecomp apply --check ../../patches/macrecomp.patch
+          git -C tools/macrecomp apply ../../patches/macrecomp.patch
+      - name: Converter self-checks
+        run: |
+          for t in lift68k find_entries scan_traps extract_resources; do python tools/macrecomp/tools/test_$t.py; done
+      - name: Our tests
+        run: python -m unittest discover -s port/tests -p 'test_*.py' -v
+      - name: Toolbox layer compiles
+        run: |
+          sudo apt-get install -y -qq libsdl2-dev clang
+          MR=tools/macrecomp
+          for f in port/src/*.c; do
+            clang -fsyntax-only -std=gnu11 -w -Werror=implicit-function-declaration -I$MR/include -DMACRECOMP_SDL \
+              -DMACRECOMP_NO_TRAP_STUB -DQD_W=640 -DQD_H=480 -Iport/src -I$MR/runtime $(pkg-config --cflags sdl2) "$f"
+          done
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Toolbox layer and native menus compile
+        run: |
+          brew install sdl2
+          commit=$(sed -n 's/^COMMIT = "\(.*\)"/\1/p' setup.py)
+          git clone -q https://github.com/sp00nznet/macrecomp tools/macrecomp
+          git -C tools/macrecomp checkout -q "$commit"
+          git -C tools/macrecomp apply ../../patches/macrecomp.patch
+          MR=tools/macrecomp
+          for f in port/src/*.c port/src/cnative.m; do
+            clang -fsyntax-only -std=gnu11 -w -Werror=implicit-function-declaration -I$MR/include -DMACRECOMP_SDL \
+              -DMACRECOMP_NO_TRAP_STUB -DQD_W=640 -DQD_H=480 -Iport/src -I$MR/runtime $(pkg-config --cflags sdl2) "$f"
+          done
