@@ -12,5 +12,10 @@ No instructions on obtaining the disc, a copy of it or any file from it are give
 requests, and none will be. Anything that asks for, offers, links to or describes a source for them will be
 removed.
 
-The converter is [macrecomp](https://github.com/sp00nznet/macrecomp), checked out at a pinned commit and changed by
-`patches/macrecomp.patch`; see its own licence. SDL2 is used under its licence.
+## Licences
+- This project's own code is MIT, see `LICENSE`.
+- The converter is [macrecomp](https://github.com/sp00nznet/macrecomp) (MIT, copyright sp00nz), checked out at a
+  pinned commit and changed by `patches/macrecomp.patch`. Its licence text is in `LICENSES/macrecomp-MIT.txt`, and
+  applies to that patch's changes as well.
+- SDL2 is used under the zlib licence, linked and not copied.
+- None of this covers the disc or anything made from it; those stay with their owners.

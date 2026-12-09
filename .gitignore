@@ -4,6 +4,9 @@
 *
 !.gitignore
 !README.md
+!LICENSE
+!LICENSES/
+!LICENSES/*.txt
 !CONTRIBUTING.md
 !NOTICE.md
 !docs/
