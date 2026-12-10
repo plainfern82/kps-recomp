@@ -56,8 +56,13 @@ static void evpush(int what, int msg, int h, int v){
     evq[evtail].mods = what == 3 ? held_mods() | script_mods : 0; evtail = n;
 }
 
+int kpwin_widefile(const uint32_t *frame, int y0, int h, int W, const char *path, char *info);
+static int strip;
 static void write_ppm(const char *path){
     cqd_frame(frame); cversion_draw(frame);
+    const char *wide = getenv("KPWIDE");                 /* test aid: also write the picture as a WxH window shows it */
+    if(wide){ char p2[600], info[80] = ""; snprintf(p2, sizeof p2, "%s.wide.ppm", path);
+        if(!kpwin_widefile(frame, strip, QD_H - strip, atoi(wide), p2, info)) fprintf(stderr, "[wide] %s %s\n", path, info); }
     FILE *f = fopen(path, "wb"); if(!f) return;
     fprintf(f, "P6\n%d %d\n255\n", QD_W, QD_H);
     for(int i = 0; i < QD_W * QD_H; i++){ uint8_t p[3] = { frame[i] >> 16, frame[i] >> 8, frame[i] }; fwrite(p, 1, 3, f); }

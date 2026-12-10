@@ -112,8 +112,78 @@ static int learn_tile(const uint32_t *f, int y0, int h, uint32_t *tile, int *run
     return k;
 }
 
-enum { BARMAX = 1024 };
-static SDL_Texture *bar_tex[1]; static void *bar_ren; static uint32_t bar_buf[BARMAX * QD_H];
+/* ---- the bars when the edge is not a tile ----
+ * Edge stretch: every row of the bar repeats that row's outermost picture pixel, which is right for flat
+ * colours, stripes and vertical gradients and leaves a black edge black (letterboxed video, slides). When the
+ * edge column is busy (a photo, a dither, frame art, noise: many row-to-row changes) the colour is smoothed
+ * over 9 rows and darkened to 3/4 so the bar reads as outside the picture instead of as streaks.
+ * The tile/stretch choice per side only changes after the new choice has held for 4 frames in a row, so a
+ * screen that analyses differently from one frame to the next does not flash. */
+enum { BARMAX = 1024, HOLD = 4 };
+static uint32_t dim34(uint32_t c){ return 0xFF000000u | (((c >> 16 & 255) * 3 / 4) << 16) | (((c >> 8 & 255) * 3 / 4) << 8) | ((c & 255) * 3 / 4); }
+/* flat: -1 = decide here, else the held decision; returns whether the edge is (mostly) one colour */
+static int edge_colours(const uint32_t *f, int y0, int h, int x, uint32_t *col, int flat){
+    uint32_t dom = 0; int cnt = 0, nd = 0;                      /* majority colour, and how many rows have it */
+    for(int y = 0; y < h; y++){ uint32_t v = f[(y0 + y) * QD_W + x]; if(!cnt){ dom = v; cnt = 1; } else if(v == dom) cnt++; else cnt--; }
+    for(int y = 0; y < h; y++) nd += f[(y0 + y) * QD_W + x] == dom;
+    int isflat = nd * 10 >= h * 7;
+    if(flat < 0) flat = isflat;
+    if(flat){ for(int y = 0; y < h; y++) col[y] = dom | 0xFF000000u; return isflat; }
+    int chg = 0;
+    for(int y = 1; y < h; y++) chg += f[(y0 + y) * QD_W + x] != f[(y0 + y - 1) * QD_W + x];
+    if(chg * 3 <= h){ for(int y = 0; y < h; y++) col[y] = f[(y0 + y) * QD_W + x] | 0xFF000000u; return isflat; }
+    for(int y = 0; y < h; y++){
+        int a = y < 4 ? 0 : y - 4, b = y + 4 >= h ? h - 1 : y + 4, r = 0, g = 0, bl = 0, n = b - a + 1;
+        for(int k = a; k <= b; k++){ uint32_t c = f[(y0 + k) * QD_W + x]; r += c >> 16 & 255; g += c >> 8 & 255; bl += c & 255; }
+        col[y] = dim34(0xFF000000u | (uint32_t)(r / n) << 16 | (uint32_t)(g / n) << 8 | (uint32_t)(bl / n));
+    }
+    return isflat;
+}
+/* out: h rows of 2*bg pixels, [left bar | right bar]; the left bar's last pixel touches picture column 0.
+ * bg must be a multiple of 32. mode[side] = 1 tile, 0 stretch (for the tests' report). */
+static void make_bars(const uint32_t *f, int y0, int h, int bg, uint32_t *out, int *mode){
+    static uint32_t tile[P * P]; static int cur[2] = { -1, -1 }, pend[2], cnt[2];
+    int run[2], k = learn_tile(f, y0, h, tile, run);
+    for(int sd = 0; sd < 2; sd++){
+        int cand = k >= P * 3 / 4 && run[sd] >= 4;
+        if(cur[sd] < 0 || cand == cur[sd]) { cur[sd] = cand; cnt[sd] = 0; }
+        else if(cand != pend[sd]){ pend[sd] = cand; cnt[sd] = 1; }
+        else if(++cnt[sd] >= HOLD){ cur[sd] = cand; cnt[sd] = 0; }
+        if(cur[sd] && !(k >= P * 3 / 4)) cur[sd] = 0;           /* no tile to draw at all */
+        mode[sd] = cur[sd];
+    }
+    uint32_t col[QD_H]; static int fcur[2] = { -1, -1 }, fpend[2], fcnt[2];
+    for(int sd = 0; sd < 2; sd++){
+        uint32_t *o = out + sd * bg;
+        if(mode[sd]){
+            for(int y = 0; y < h; y++){ int r = (y0 + y) % P; for(int i = 0; i < bg; i++) o[y * 2 * bg + i] = tile[(i % P) * P + r]; }
+        } else {
+            int cand = edge_colours(f, y0, h, sd ? QD_W - 1 : 0, col, fcur[sd]);
+            if(fcur[sd] < 0 || cand == fcur[sd]){ fcur[sd] = cand; fcnt[sd] = 0; }
+            else if(cand != fpend[sd]){ fpend[sd] = cand; fcnt[sd] = 1; }
+            else if(++fcnt[sd] >= HOLD){ fcur[sd] = cand; fcnt[sd] = 0; }
+            for(int y = 0; y < h; y++) for(int i = 0; i < bg; i++) o[y * 2 * bg + i] = col[y];
+        }
+    }
+}
+
+/* test aid: the frame as a window of width W would show it at scale 1, to a P6 file; returns 0 on success */
+int kpwin_widefile(const uint32_t *frame, int y0, int h, int W, const char *path, char *info){
+    int x0 = (W - QD_W) / 2; if(x0 < 0) return 1;
+    int bg = (x0 + P - 1) / P * P; if(bg < P) bg = P; if(bg > BARMAX) return 1;
+    static uint32_t bars[2 * BARMAX * QD_H]; int mode[2];
+    make_bars(frame, y0, h, bg, bars, mode);
+    if(info) sprintf(info, "L=%s R=%s", mode[0] ? "tile" : "stretch", mode[1] ? "tile" : "stretch");
+    FILE *fp = fopen(path, "wb"); if(!fp) return 1;
+    fprintf(fp, "P6\n%d %d\n255\n", W, h);
+    for(int y = 0; y < h; y++) for(int x = 0; x < W; x++){
+        uint32_t c = x < x0 ? bars[y * 2 * bg + bg - (x0 - x)] : x >= x0 + QD_W ? bars[y * 2 * bg + bg + (x - x0 - QD_W)] : frame[(y0 + y) * QD_W + x - x0];
+        uint8_t p[3] = { c >> 16, c >> 8, c }; fwrite(p, 1, 3, fp);
+    }
+    fclose(fp); return 0;
+}
+
+static SDL_Texture *bar_tex; static void *bar_ren; static uint32_t bar_buf[2 * BARMAX * QD_H];
 
 /* Draws the whole frame; returns 0 (nothing drawn) when the old plain path should be used. */
 int kpwin_present(void *renv, void *texv, const uint32_t *frame, int y0, int h){
@@ -121,33 +191,28 @@ int kpwin_present(void *renv, void *texv, const uint32_t *frame, int y0, int h){
     if(!live() || !ren || !tex || h <= 0) return 0;
     int ow, oh, lw, lh;
     if(SDL_GetRendererOutputSize(ren, &ow, &oh)) return 0;
+    SDL_RenderGetLogicalSize(ren, &lw, &lh);
     if(lw != QD_W || lh != h) return 0;
     double s = (double)oh / lh; if((double)ow / lw < s) return 0;          /* only side bars */
     int dw = (int)(lw * s + 0.5), dx = (ow - dw) / 2;
     if(dx < 2) return 0;
-    static uint32_t tile[P * P]; int run[2];
-    if(learn_tile(frame, y0, h, tile, run) < P * 3 / 4) return 0;
-    int ok[2] = { run[0] >= 4, run[1] >= 4 };
-    if(!ok[0] && !ok[1]) return 0;
-    if(bar_ren != ren){ bar_ren = ren; bar_tex[0] = NULL; }
+    if(bar_ren != ren){ bar_ren = ren; bar_tex = NULL; }
     int bg = ((int)(dx / s) + 1 + P - 1) / P * P; if(bg > BARMAX) bg = BARMAX;
+    int mode[2]; make_bars(frame, y0, h, bg, bar_buf, mode);
     SDL_ScaleMode sm = SDL_ScaleModeNearest; SDL_GetTextureScaleMode(tex, &sm);
     SDL_RenderSetLogicalSize(ren, 0, 0);
     SDL_RenderClear(ren);
     SDL_Rect part = { 0, y0, QD_W, h }, dst = { dx, 0, dw, oh };
     SDL_RenderCopy(ren, tex, &part, &dst);
-    if(!bar_tex[0]) bar_tex[0] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, BARMAX, QD_H);
-    if(bar_tex[0]){                          /* one strip of tile columns serves both bars: the phases agree */
-        for(int y = 0; y < h; y++){
-            uint32_t *o = bar_buf + y * BARMAX; int r = (y0 + y) % P;
-            for(int i = 0; i < bg; i++) o[i] = tile[(i % P) * P + r];
-        }
-        SDL_UpdateTexture(bar_tex[0], NULL, bar_buf, BARMAX * 4);
-        SDL_SetTextureScaleMode(bar_tex[0], sm);
+    if(!bar_tex) bar_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 2 * BARMAX, QD_H);
+    if(bar_tex){
+        SDL_Rect up = { 0, 0, 2 * bg, h };
+        SDL_UpdateTexture(bar_tex, &up, bar_buf, 2 * bg * 4);
+        SDL_SetTextureScaleMode(bar_tex, sm);
         int bw = (int)(bg * s + 0.5);
-        SDL_Rect src = { 0, 0, bg, h };
-        if(ok[0]){ SDL_Rect d = { dx - bw, 0, bw, oh }; SDL_RenderCopy(ren, bar_tex[0], &src, &d); }
-        if(ok[1]){ SDL_Rect d = { dx + dw, 0, bw, oh }; SDL_RenderCopy(ren, bar_tex[0], &src, &d); }
+        SDL_Rect sl = { 0, 0, bg, h }, sr = { bg, 0, bg, h };
+        SDL_Rect dl = { dx - bw, 0, bw, oh }, dr = { dx + dw, 0, bw, oh };
+        SDL_RenderCopy(ren, bar_tex, &sl, &dl); SDL_RenderCopy(ren, bar_tex, &sr, &dr);
     }
     SDL_RenderSetLogicalSize(ren, lw, lh);
     return 1;
