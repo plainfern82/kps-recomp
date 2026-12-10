@@ -4,7 +4,7 @@
 #define MAXITEM 64
 #define ROWH    16
 typedef struct { char text[64]; int on, mark, key; } MItem;
-typedef struct { uint32_t h; int id, on, n, x0, x1; char title[32]; MItem it[MAXITEM + 1]; } Menu;
+typedef struct { uint32_t h; int id, rid, on, n, x0, x1; char title[32]; MItem it[MAXITEM + 1]; } Menu;
 static Menu menus[MAXMENU];
 static int nmenus;
 static int bar[MAXMENU], nbar;           /* indices into menus[], left to right */
@@ -21,14 +21,14 @@ static MItem *item_of(Menu *m, int i){ return (m && i >= 1 && i <= m->n) ? &m->i
 
 /* GetMenu: the guest sees a copy of the MENU resource; we keep the parsed form. */
 static uint32_t get_menu(int id){
-    Menu *m = menu_id(id);
-    if(m) return m->h;
+    for(int i = 0; i < nmenus; i++) if(menus[i].rid == id && menus[i].h) return menus[i].h;
     uint32_t res = mr_res_get(0x4D454E55u, id);            /* 'MENU' */
     if(!res || nmenus >= MAXMENU) return 0;
-    m = &menus[nmenus++]; memset(m, 0, sizeof *m);
-    m->h = copy_res(res); m->id = id;
+    Menu *m = &menus[nmenus++]; memset(m, 0, sizeof *m);
+    m->h = copy_res(res); m->rid = id;
     uint32_t p = deref(m->h), flags = m68k_r32(p + 10);
     m->on = flags & 1;
+    m->id = (int16_t)m68k_r16(p);                /* the menu's own ID: the Spanish MENU 211 says 210 */
     p += 14; read_pstr(p, m->title, sizeof m->title); p += 1 + m68k_r8(p);
     while(m68k_r8(p) && m->n < MAXITEM){
         MItem *it = &m->it[++m->n];
@@ -325,8 +325,8 @@ static int menu_trap(uint16_t w){
     case 0xA93C: { uint32_t h = pop32(); nbar = 0;                                             /* SetMenuBar */
         if(h){ uint32_t p = deref(h); int n = s16(p);
             for(int i = 0; i < n && nbar < MAXMENU; i++){
-                get_menu(s16(p + 2 + 2 * i));
-                Menu *m = menu_id(s16(p + 2 + 2 * i)); if(m) bar[nbar++] = (int)(m - menus); } } } return 1;
+                int want = s16(p + 2 + 2 * i); get_menu(want);              /* by the resource's number: the Spanish menus are 211... */
+                for(int k = 0; k < nmenus; k++) if(menus[k].rid == want){ bar[nbar++] = k; break; } } } } return 1;
     case 0xA9BF: { int id = pops(); ret32(get_menu(id)); } return 1;
     case 0xA949: { int id = pops(); Menu *m = menu_id(id); ret32(m ? m->h : 0); } return 1;
     case 0xA931: { uint32_t title = pop32(); int id = pops(); Menu *m = NULL;                  /* NewMenu */
@@ -356,7 +356,7 @@ static int menu_trap(uint16_t w){
     case 0xA938: SP += 2; draw_menu_bar(); return 1;                                           /* HiliteMenu */
     case 0xA94C: SP += 2; return 1;
     case 0xA93D: { uint32_t pt = pop32(); ret32(menu_help(native_choice ? native_take() : menu_select((int16_t)pt, (int16_t)(pt >> 16)))); } return 1;
-    case 0xA93E: { int ch = pop16() & 0xFF; ret32(menu_key(ch)); } return 1;
+    case 0xA93E: { int ch = pop16() & 0xFF; uint32_t r_ = menu_key(ch); if(getenv("KPMENULOG")) fprintf(stderr, "[menukey] %c -> %d/%d\n", ch, (int)(int16_t)(r_ >> 16), (int)(r_ & 0xFFFF)); ret32(r_); } return 1;
     default: return 0;
     }
 }
