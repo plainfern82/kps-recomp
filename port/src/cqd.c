@@ -1142,6 +1142,19 @@ static int trap(uint16_t raw, uint16_t w){
     if(dialog_trap(w)) return 1;
     if(w == 0xA880){ int v = pop16(), h = pop16(); uint32_t pt = pop32(); m68k_w16(pt, v); m68k_w16(pt + 2, h); return 1; }   /* SetPt */
     if(w == 0xA881){ uint32_t a = pop32(), b = pop32(); retbool(a == b); return 1; }                       /* EqualPt: points go by value */
+    if(w == 0xA8D0){                                                             /* UnpackBits(VAR src, VAR dst; dstBytes) */
+        int want = pops(); uint32_t dstv = pop32(), srcv = pop32();
+        uint32_t src = m68k_r32(srcv), dst = m68k_r32(dstv);
+        int out = 0;
+        while(out < want){
+            int n = (int8_t)m68k_r8(src++);
+            if(n >= 0){ for(int i = 0; i <= n && out < want; i++, out++) m68k_w8(dst++, m68k_r8(src + i)); src += n + 1; }
+            else if(n != -128){ uint8_t b = m68k_r8(src++); for(int i = 0; i < 1 - n && out < want; i++, out++) m68k_w8(dst++, b); }
+        }
+        m68k_w32(srcv, src); m68k_w32(dstv, dst);
+        return 1; }
+    if(w == 0xAA03){ ret32(new_pixmap(0, 0, mkr(0, 0, 0, 0), 1, g_ctab)); return 1; }   /* NewPixMap */
+    if(w == 0xAA04){ (void)pop32(); return 1; }                                          /* DisposPixMap */
     if((w >= 0xA880 && w <= 0xA8FF) || (w >= 0xAA0E && w <= 0xAA17)){      /* QuickDraw drawing */
         if(w != 0xA8EC && the_port() && !rgn_is_rect(m68k_r32(the_port() + 28))){
             clip_begin(0);

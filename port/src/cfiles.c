@@ -241,15 +241,21 @@ static int which_dir(int vref, uint32_t dirid){
 static Ent *lookup(int dir, const char *path){
     if(!*path) return NULL;
     if(strchr(path, ':')){
-        char buf[256]; snprintf(buf, sizeof buf, "%s", path);
-        int d = (buf[0] == ':' && dir) ? dir : fsRootDirID;
-        char *p = buf; Ent *e = NULL;
-        if(*p != ':'){ p = strchr(p, ':'); }                 /* skip the volume name */
-        for(char *tok = strtok(p, ":"); tok; tok = strtok(NULL, ":")){
-            e = child(d, tok); if(!e) return NULL;
-            d = e->id;
+        /* A relative path is tried from the given folder, then from the disc's root: the programs
+         * live in /Source but ask for ":Sounds:..." as if their folder were the top. */
+        for(int pass = 0; pass < 2; pass++){
+            if(pass && !(path[0] == ':' && dir && dir != fsRootDirID)) break;
+            char buf[256]; snprintf(buf, sizeof buf, "%s", path);
+            int d = (buf[0] == ':' && dir && !pass) ? dir : fsRootDirID;
+            char *p = buf; Ent *e = NULL; int ok = 1;
+            if(*p != ':'){ p = strchr(p, ':'); }             /* skip the volume name */
+            for(char *tok = p ? strtok(p, ":") : NULL; tok; tok = strtok(NULL, ":")){
+                e = child(d, tok); if(!e){ ok = 0; break; }
+                d = e->id;
+            }
+            if(ok && e) return e;
         }
-        return e;
+        return NULL;
     }
     Ent *e = dir ? child(dir, path) : NULL;
     if(e) return e;
