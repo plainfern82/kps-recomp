@@ -203,7 +203,7 @@ index 6972128..02fae67 100644
 +    uint32_t p=heap_alloc(n?n:4); if(!h||!p) return;
 +    memcpy(M.mem+p,data,n); m68k_w32(h,p); hsz_set(h,n); }
 diff --git a/tools/lift68k.py b/tools/lift68k.py
-index c25d302..7b85dd6 100644
+index c25d302..34dae55 100644
 --- a/tools/lift68k.py
 +++ b/tools/lift68k.py
 @@ -170,6 +170,8 @@ def indirect_call(tok):
@@ -227,6 +227,15 @@ index c25d302..7b85dd6 100644
      # Computed jump (the 68k switch). Lifted for completeness; note that
      # m68k_jump can only resolve a registered function start, so a computed
      # target landing mid-function still fails -- see ROADMAP, entry dispatch.
+@@ -280,7 +287,7 @@ def emit_inner(ins, targets):
+         a=P(ops[0]); n=P(ops[1],4).areg
+         C.append(f"M.a[{n}]={a.addr};" if a and a.addr is not None and n is not None else unimpl(ins))
+     elif base=="pea":
+-        a=P(ops[0]); C.append(f"SP-=4; m68k_w32(SP,{a.addr});" if a and a.addr is not None else unimpl(ins))
++        a=P(ops[0]); C.append(f"{{ uint32_t _e={a.addr}; SP-=4; m68k_w32(SP,_e); }}" if a and a.addr is not None else unimpl(ins))   # the address is taken before the push: pea 4(a7)
+     elif base=="clr":
+         b=P(ops[0]); C.extend(b.pre); C.append(b.w("0")); C.append(f"fl_logic(0,{sz});"); C.extend(b.post)
+     elif base=="tst":
 @@ -428,6 +435,8 @@ def emit_inner(ins, targets):
          elif len(ops)==2:                                 # Dm,Dn (count in Dm mod 64)
              m2=dnum(ops[0]); n=dnum(ops[1]); wf={1:"SET_DB",2:"SET_DW",4:"SET_DL"}[sz]; rf={1:"DB",2:"DW",4:"DL"}[sz]
