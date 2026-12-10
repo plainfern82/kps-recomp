@@ -32,6 +32,12 @@ static int held_mods(void){
 #define EVQ 128
 static struct { int what, msg, h, v, mods; } evq[EVQ];
 static int evhead, evtail;
+/* The Mac's virtual key code for a special character; the programs read it from above the character. */
+static int mac_keycode(int c){
+    switch(c){ case 13: return 0x24; case 8: return 0x33; case 9: return 0x30; case 27: return 0x35; case 127: return 0x75;
+               case 28: return 0x7B; case 29: return 0x7C; case 30: return 0x7E; case 31: return 0x7D; }
+    return 0;
+}
 static void evpush(int what, int msg, int h, int v){
     int n = (evtail + 1) % EVQ; if(n == evhead) return;
     evq[evtail].what = what; evq[evtail].msg = msg; evq[evtail].h = h; evq[evtail].v = v;
@@ -98,6 +104,7 @@ static void run_script(void){
         else if(!strcmp(cmd, "down")){ mx = x; my = y; mdown = 1; evpush(1, 0, x, y); return; }
         else if(!strcmp(cmd, "up")){ mdown = 0; evpush(2, 0, mx, my); return; }
         else if(!strcmp(cmd, "key")){ script_mods = 0; evpush(3, arg[0], mx, my); return; }
+        else if(!strcmp(cmd, "chr")){ script_mods = 0; { int c = atoi(arg); evpush(3, c | mac_keycode(c) << 8, mx, my); } return; }   /* a special key by character code: 8 is Delete */
         else if(!strcmp(cmd, "cmd")){ script_mods = 0x100; evpush(3, arg[0], mx, my); return; }
         else if(!strcmp(cmd, "shot")) write_ppm(arg);
         else if(!strcmp(cmd, "close")){ ask_to_quit(); return; }
@@ -167,13 +174,14 @@ void plat_pump(void){
             if(c >= 32 && c < 127 && !(SDL_GetModState() & (KMOD_GUI | KMOD_CTRL))) evpush(3, c, mx, my);
         }
         else if(e.type == SDL_KEYDOWN){
-            int k = e.key.keysym.sym, c = 0;
-            if(k == SDLK_RETURN) c = 13; else if(k == SDLK_BACKSPACE) c = 8;
-            else if(k == SDLK_TAB) c = 9; else if(k == SDLK_ESCAPE) c = 27;
-            else if(k == SDLK_LEFT) c = 28; else if(k == SDLK_RIGHT) c = 29;
-            else if(k == SDLK_UP) c = 30; else if(k == SDLK_DOWN) c = 31;
+            int k = e.key.keysym.sym, c = 0, kc = 0;       /* kc: the Mac's virtual key code, which goes above the character */
+            if(k == SDLK_RETURN || k == SDLK_KP_ENTER){ c = 13; kc = 0x24; } else if(k == SDLK_BACKSPACE){ c = 8; kc = 0x33; }
+            else if(k == SDLK_TAB){ c = 9; kc = 0x30; } else if(k == SDLK_ESCAPE){ c = 27; kc = 0x35; }
+            else if(k == SDLK_DELETE){ c = 127; kc = 0x75; }
+            else if(k == SDLK_LEFT){ c = 28; kc = 0x7B; } else if(k == SDLK_RIGHT){ c = 29; kc = 0x7C; }
+            else if(k == SDLK_UP){ c = 30; kc = 0x7E; } else if(k == SDLK_DOWN){ c = 31; kc = 0x7D; }
             else if(k >= 32 && k < 127 && (e.key.keysym.mod & (KMOD_GUI | KMOD_CTRL))) c = k;
-            if(c) evpush(3, c, mx, my);
+            if(c) evpush(3, c | kc << 8, mx, my);
         }
     }
     run_script();
