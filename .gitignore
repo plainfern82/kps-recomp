@@ -8,6 +8,7 @@
 !LICENSES/
 !LICENSES/*.txt
 !CONTRIBUTING.md
+!AGENTS.md
 !NOTICE.md
 !docs/
 !docs/bringup.md
