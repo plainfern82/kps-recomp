@@ -78,6 +78,7 @@ void plat_hide_menu_strip(void){
     SDL_RenderSetLogicalSize(ren, QD_W, QD_H - strip);
     int w, h; SDL_GetWindowSize(win, &w, &h);
     SDL_SetWindowSize(win, w, w * (QD_H - strip) / QD_W);
+    native_window_aspect(QD_W, QD_H - strip);
     if(getenv("KPWINLOG")){ int ww, hh; SDL_GetWindowSize(win, &ww, &hh); fprintf(stderr, "[win] %dx%d, menus in the macOS bar\n", ww, hh); }
 }
 

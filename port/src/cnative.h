@@ -7,6 +7,7 @@ void native_menu_set(const NMenu *menus, int count);
 void native_no_fullscreen(void);                        /* the menus must stay in view */
 int  native_window_rect(int *r);                         /* Windows: outer rectangle of the window */
 void native_window_place(void *sdl_window, const int *r);
+void native_window_aspect(int w, int h);                /* keep the window this shape, whatever its frame and menu take */
 void native_window_ready(void *sdl_window);              /* the one window exists */
 void native_menu_dump(void);                            /* for tests: print the bar */
 int  native_menu_perform(const char *menu, const char *item);   /* for tests: choose by name */

@@ -57,6 +57,7 @@ static HMENU build(const NMenu *all, int i){
     return menu;
 }
 
+static void fit(void);
 static HMENU bar;
 void native_menu_set(const NMenu *all, int count){
     HMENU old = bar;
@@ -70,7 +71,7 @@ void native_menu_set(const NMenu *all, int count){
         if(all[i].apple){ AppendMenuW(m, MF_SEPARATOR, 0, NULL); AppendMenuW(m, MF_STRING, 99, L"Quit"); }
         AppendMenuW(bar, MF_POPUP, (UINT_PTR)m, title);
     }
-    if(window){ SetMenu(window, bar); DrawMenuBar(window); }
+    if(window){ SetMenu(window, bar); DrawMenuBar(window); fit(); }
     if(old) DestroyMenu(old);
 }
 
@@ -129,6 +130,37 @@ static void under_line(HWND w){                                  /* the 1 pixel 
     RECT r = bar_rect(w); r.top = r.bottom; r.bottom++;
     HDC dc = GetWindowDC(w); FillRect(dc, &r, bar_brush); ReleaseDC(w, dc);
 }
+/* ---- keep the window the shape of the picture ----
+ * The menu bar is added after the window is sized and takes rows from the client area, which left black bars
+ * at the sides. Size the whole window so the part below the menu is exactly the picture's shape, and hold that
+ * shape while it is dragged. */
+static int asp_w, asp_h;
+static BOOL adjust(RECT *r, HWND w){
+    DWORD st = (DWORD)GetWindowLongPtrW(w, GWL_STYLE), ex = (DWORD)GetWindowLongPtrW(w, GWL_EXSTYLE);
+    BOOL (WINAPI *forDpi)(LPRECT, DWORD, BOOL, DWORD, UINT) =
+        (BOOL (WINAPI *)(LPRECT, DWORD, BOOL, DWORD, UINT))GetProcAddress(GetModuleHandleW(L"user32.dll"), "AdjustWindowRectExForDpi");
+    UINT (WINAPI *getDpi)(HWND) = (UINT (WINAPI *)(HWND))GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
+    if(forDpi && getDpi) return forDpi(r, st, GetMenu(w) != NULL, ex, getDpi(w));
+    return AdjustWindowRectEx(r, st, GetMenu(w) != NULL, ex);
+}
+static void fit(void){
+    if(!window || !asp_w || IsZoomed(window) || IsIconic(window)) return;
+    RECT c; GetClientRect(window, &c);
+    RECT r = { 0, 0, c.right, c.right * asp_h / asp_w };
+    if(!adjust(&r, window)) return;
+    SetWindowPos(window, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+void native_window_aspect(int w, int h){ asp_w = w; asp_h = h; fit(); }
+static void keep_shape(WPARAM edge, RECT *rc){
+    RECT none = { 0, 0, 0, 0 }; adjust(&none, window);                 /* what the frame and menu add */
+    int fw = none.right - none.left, fh = none.bottom - none.top;
+    int cw = (rc->right - rc->left) - fw, ch = (rc->bottom - rc->top) - fh;
+    if(edge == WMSZ_TOP || edge == WMSZ_BOTTOM) cw = ch * asp_w / asp_h; else ch = cw * asp_h / asp_w;
+    int ow = cw + fw, oh = ch + fh;
+    if(edge == WMSZ_LEFT || edge == WMSZ_TOPLEFT || edge == WMSZ_BOTTOMLEFT) rc->left = rc->right - ow; else rc->right = rc->left + ow;
+    if(edge == WMSZ_TOP || edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT) rc->top = rc->bottom - oh; else rc->bottom = rc->top + oh;
+}
+
 static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp){
     if(msg == WM_ENTERMENULOOP || msg == WM_EXITMENULOOP || msg == WM_INITMENUPOPUP) fprintf(stderr, "[winmenu] msg 0x%x\n", msg);
     if(msg == WM_SETTINGCHANGE && lp && !wcscmp((const wchar_t *)lp, L"ImmersiveColorSet")) apply_theme();
@@ -146,6 +178,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp){
             return 1;
         }
     }
+    if(msg == WM_SIZING && asp_w){ keep_shape(wp, (RECT *)lp); return TRUE; }
     LRESULT r = CallWindowProcW(sdl_proc, w, msg, wp, lp);
     if(dark && (msg == WM_NCPAINT || msg == WM_NCACTIVATE)) under_line(w);
     return r;

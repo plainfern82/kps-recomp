@@ -83,6 +83,9 @@ void native_no_fullscreen(void){
     }
 }
 
+void native_window_aspect(int w, int h){
+    @autoreleasepool { for(NSWindow *win in NSApp.windows) if(win.isVisible) win.contentAspectRatio = NSMakeSize(w, h); }
+}
 void native_window_ready(void *sdl_window){ (void)sdl_window; native_no_fullscreen(); }
 int native_print_has_sizes(void){ return 1; }
 
