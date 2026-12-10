@@ -32,8 +32,18 @@ def png(size):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', head) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
 
 if sys.platform == 'win32':
-    sizes = [32, 48, 64, 128, 256]
-    images = [png(s) for s in sizes]
+    import os, shutil, subprocess
+    sizes = [16, 32, 48, 64, 128, 256]
+    images = None
+    if os.path.exists('work/icon.svg') and shutil.which('rsvg-convert'):
+        # the Mac's icon (work/icon.svg), so both builds look alike
+        try:
+            images = [subprocess.run(['rsvg-convert', '-w', str(s), '-h', str(s), 'work/icon.svg'],
+                                     check=True, stdout=subprocess.PIPE).stdout for s in sizes]
+        except Exception:
+            images = None
+    if images is None:
+        images = [png(s) for s in sizes]
     at = 6 + 16 * len(sizes)
     out = struct.pack('<HHH', 0, 1, len(sizes))
     for s, image in zip(sizes, images):

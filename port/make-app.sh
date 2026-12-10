@@ -16,7 +16,7 @@ MINGW*|MSYS*)
   cp /clang64/bin/ffmpeg.exe /clang64/bin/ffprobe.exe build/
   for f in build/*.exe build/*.dll; do ldd "$f"; done | awk '$3 ~ /^\/clang64\// { print $3 }' | sort -u |
     while read -r lib; do cp -n "$lib" build/ || true; done
-  powershell -NoProfile -Command "\$s = (New-Object -ComObject WScript.Shell).CreateShortcut('$(cygpath -w "$PWD/..")\\Kid Pix Studio.lnk'); \$s.TargetPath = '$(cygpath -w "$PWD/build/Kid Pix Studio.exe")'; \$s.Save()"
+  powershell -NoProfile -Command "\$s = (New-Object -ComObject WScript.Shell).CreateShortcut('$(cygpath -w "$PWD/..")\\Kid Pix Studio.lnk'); \$s.TargetPath = '$(cygpath -w "$PWD/build/Kid Pix Studio.exe")'; \$s.IconLocation = '$(cygpath -w "$PWD/build/Kid Pix Studio.exe"),0'; \$s.Save()"
   echo "made ../Kid Pix Studio.lnk"
   exit 0 ;;
 esac
