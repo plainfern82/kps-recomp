@@ -8,6 +8,8 @@ void native_no_fullscreen(void);                        /* the menus must stay i
 int  native_window_rect(int *r);                         /* Windows: outer rectangle of the window */
 void native_window_place(void *sdl_window, const int *r);
 void native_window_aspect(int w, int h);                /* keep the window this shape, whatever its frame and menu take */
+int  native_fullscreen_get(void);                       /* borderless "full screen" wanted/active (the menu bar stays) */
+void native_fullscreen_set(void *sdl_window, int on);   /* cover the display's content area; restores the old frame on exit */
 void native_window_ready(void *sdl_window);              /* the one window exists */
 void native_menu_dump(void);                            /* for tests: print the bar */
 int  native_menu_perform(const char *menu, const char *item);   /* for tests: choose by name */

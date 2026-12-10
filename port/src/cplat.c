@@ -6,6 +6,7 @@
 #include "macrecomp/toolbox.h"
 #include "macrecomp/m68k.h"
 #include "cqd.h"
+void cversion_draw(uint32_t *frame);   /* cversion.c: the build id on the Studio About box */
 #include "cnative.h"
 #include "host.h"
 #include <SDL.h>
@@ -38,6 +39,16 @@ static int mac_keycode(int c){
                case 28: return 0x7B; case 29: return 0x7C; case 30: return 0x7E; case 31: return 0x7D; }
     return 0;
 }
+/* The Mac's virtual key code for a typed character (ANSI layout, no shift): the programs read it from above the
+ * character, and Digital Puppets picks what to move by it, not by the character. */
+static int mac_keycode_char(int c){
+    static const char row[] = "asdfhgzxcv#bqweryt123465=97-80]ou[ip#lj'k;\\,/nm.";   /* codes 0..47 in order; # = no character */
+    if(c >= 'A' && c <= 'Z') c += 32;
+    if(c == ' ') return 0x31;
+    if(c != '#') for(int i = 0; row[i]; i++) if(row[i] == c) return i;
+    return 0;
+}
+static int last_kc;                                   /* the Mac key code of the last SDL key press */
 static void evpush(int what, int msg, int h, int v){
     int n = (evtail + 1) % EVQ; if(n == evhead) return;
     evq[evtail].what = what; evq[evtail].msg = msg; evq[evtail].h = h; evq[evtail].v = v;
@@ -45,7 +56,7 @@ static void evpush(int what, int msg, int h, int v){
 }
 
 static void write_ppm(const char *path){
-    cqd_frame(frame);
+    cqd_frame(frame); cversion_draw(frame);
     FILE *f = fopen(path, "wb"); if(!f) return;
     fprintf(f, "P6\n%d %d\n255\n", QD_W, QD_H);
     for(int i = 0; i < QD_W * QD_H; i++){ uint8_t p[3] = { frame[i] >> 16, frame[i] >> 8, frame[i] }; fwrite(p, 1, 3, f); }
@@ -83,7 +94,7 @@ void plat_hide_menu_strip(void){
     strip = 20;
     SDL_RenderSetLogicalSize(ren, QD_W, QD_H - strip);
     int w, h; SDL_GetWindowSize(win, &w, &h);
-    SDL_SetWindowSize(win, w, w * (QD_H - strip) / QD_W);
+    if(!native_fullscreen_get()) SDL_SetWindowSize(win, w, w * (QD_H - strip) / QD_W);   /* not while full screen */
     native_window_aspect(QD_W, QD_H - strip);
     if(getenv("KPWINLOG")){ int ww, hh; SDL_GetWindowSize(win, &ww, &hh); fprintf(stderr, "[win] %dx%d, menus in the macOS bar\n", ww, hh); }
 }
@@ -103,7 +114,8 @@ static void run_script(void){
         if(!strcmp(cmd, "move")){ mx = x; my = y; }
         else if(!strcmp(cmd, "down")){ mx = x; my = y; mdown = 1; evpush(1, 0, x, y); return; }
         else if(!strcmp(cmd, "up")){ mdown = 0; evpush(2, 0, mx, my); return; }
-        else if(!strcmp(cmd, "key")){ script_mods = 0; evpush(3, arg[0], mx, my); return; }
+        else if(!strcmp(cmd, "key")){ script_mods = 0; evpush(3, arg[0] | mac_keycode_char(arg[0]) << 8, mx, my); return; }
+        else if(!strcmp(cmd, "keyup")){ script_mods = 0; evpush(4, arg[0] | mac_keycode_char(arg[0]) << 8, mx, my); return; }
         else if(!strcmp(cmd, "chr")){ script_mods = 0; { int c = atoi(arg); evpush(3, c | mac_keycode(c) << 8, mx, my); } return; }   /* a special key by character code: 8 is Delete */
         else if(!strcmp(cmd, "cmd")){ script_mods = 0x100; evpush(3, arg[0], mx, my); return; }
         else if(!strcmp(cmd, "shot")) write_ppm(arg);
@@ -127,6 +139,7 @@ int plat_open(const char *title, int scale){
         SDL_FlushEvents(SDL_KEYDOWN, SDL_MOUSEWHEEL);
         SDL_ShowCursor(SDL_ENABLE);
     } else {
+        kpwin_load();                       /* cwindow.c: last run's size, place and full screen */
         SDL_SetHint("SDL_VIDEO_MAC_FULLSCREEN_SPACES", "0");
         win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 720,
                                SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
@@ -141,6 +154,7 @@ int plat_open(const char *title, int scale){
         SDL_RenderSetLogicalSize(ren, QD_W, QD_H);
         kp_host->win = win; kp_host->ren = ren;
         native_window_ready(win);
+        kpwin_opened(win);
     }
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, QD_W, QD_H);
     start_ms = SDL_GetTicks();
@@ -152,9 +166,10 @@ void plat_present(void){
     uint32_t now = SDL_GetTicks();
     if(now - last_present < 15) return;
     last_present = now;
-    cqd_frame(frame);
+    cqd_frame(frame); cversion_draw(frame);
     SDL_UpdateTexture(tex, NULL, frame, QD_W * 4);
     SDL_Rect part = { 0, strip, QD_W, QD_H - strip };
+    kpwin_frame(ren, tex);
     SDL_RenderClear(ren); SDL_RenderCopy(ren, tex, &part, NULL); SDL_RenderPresent(ren);
     static uint32_t last_shot; const char *s = getenv("MRSHOT");
     if(s && now - last_shot > 500){ last_shot = now; write_ppm(s); }
@@ -171,10 +186,24 @@ void plat_pump(void){
             mx = e.button.x; my = e.button.y + strip; mdown = 0; evpush(2, 0, mx, my); }
         else if(e.type == SDL_TEXTINPUT){
             unsigned char c = (unsigned char)e.text.text[0];
-            if(c >= 32 && c < 127 && !(SDL_GetModState() & (KMOD_GUI | KMOD_CTRL))) evpush(3, c, mx, my);
+            if(c >= 32 && c < 127 && !(SDL_GetModState() & (KMOD_GUI | KMOD_CTRL))) evpush(3, c | last_kc << 8, mx, my);
+        }
+        else if(e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_F11 ||
+                (e.key.keysym.sym == SDLK_f && (e.key.keysym.mod & KMOD_CTRL) && (e.key.keysym.mod & KMOD_GUI)))){
+            if(!e.key.repeat) kpwin_toggle(win);       /* full screen with the menu bar kept */
+        }
+        else if(e.type == SDL_KEYUP){                       /* the key coming up: Digital Puppets rests its puppet on it */
+            int k = e.key.keysym.sym, c = 0, kc = 0;
+            if(k >= 32 && k < 127){ c = k; kc = mac_keycode_char(k); }
+            else if(k == SDLK_RETURN || k == SDLK_KP_ENTER){ c = 13; kc = 0x24; } else if(k == SDLK_BACKSPACE){ c = 8; kc = 0x33; }
+            else if(k == SDLK_TAB){ c = 9; kc = 0x30; } else if(k == SDLK_ESCAPE){ c = 27; kc = 0x35; }
+            else if(k == SDLK_LEFT){ c = 28; kc = 0x7B; } else if(k == SDLK_RIGHT){ c = 29; kc = 0x7C; }
+            else if(k == SDLK_UP){ c = 30; kc = 0x7E; } else if(k == SDLK_DOWN){ c = 31; kc = 0x7D; }
+            if(c) evpush(4, c | kc << 8, mx, my);
         }
         else if(e.type == SDL_KEYDOWN){
             int k = e.key.keysym.sym, c = 0, kc = 0;       /* kc: the Mac's virtual key code, which goes above the character */
+            last_kc = k >= 32 && k < 127 ? mac_keycode_char(k) : 0;
             if(k == SDLK_RETURN || k == SDLK_KP_ENTER){ c = 13; kc = 0x24; } else if(k == SDLK_BACKSPACE){ c = 8; kc = 0x33; }
             else if(k == SDLK_TAB){ c = 9; kc = 0x30; } else if(k == SDLK_ESCAPE){ c = 27; kc = 0x35; }
             else if(k == SDLK_DELETE){ c = 127; kc = 0x75; }
@@ -206,6 +235,7 @@ int plat_next_event(int *what, int *msg, int *h, int *v){
 }
 
 void plat_handoff(void){
+    kpwin_save(win);
     const char *s = getenv("MRSHOT"); if(s && tex) write_ppm(s);
     SDL_SetCursor(SDL_GetDefaultCursor());
     if(tex) SDL_DestroyTexture(tex); tex = NULL;
@@ -223,6 +253,7 @@ void plat_handoff(void){
 }
 
 void plat_shutdown(void){
+    kpwin_save(win);
     if(getenv("KPHEAP")) fprintf(stderr, "[heap] %u KB used\n", mr_heap_used() / 1024);
     const char *s = getenv("MRSHOT"); if(s && tex) write_ppm(s);
     if(tex) SDL_DestroyTexture(tex); if(ren) SDL_DestroyRenderer(ren);

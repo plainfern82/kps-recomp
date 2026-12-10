@@ -2,6 +2,7 @@
  * which sees every key press itself; only mouse choices are reported from here. */
 #import <Cocoa/Cocoa.h>
 #include "cnative.h"
+#include <SDL.h>
 
 static void (*on_pick)(uint32_t), (*on_quit)(void);
 void native_handlers(void (*picked)(uint32_t), void (*quit)(void)){ on_pick = picked; on_quit = quit; }
@@ -83,8 +84,72 @@ void native_no_fullscreen(void){
     }
 }
 
+static int asp_w, asp_h, fs_on; static NSRect fs_prev;
+static NSWindow *main_win(void){
+    NSWindow *m = NSApp.mainWindow; if(m && m.isVisible) return m;
+    for(NSWindow *w in NSApp.windows) if(w.isVisible && w.canBecomeMainWindow) return w;
+    for(NSWindow *w in NSApp.windows) if(w.isVisible) return w;
+    return nil;
+}
 void native_window_aspect(int w, int h){
+    asp_w = w; asp_h = h;
+    if(fs_on) return;                                       /* the picture is letterboxed instead */
     @autoreleasepool { for(NSWindow *win in NSApp.windows) if(win.isVisible) win.contentAspectRatio = NSMakeSize(w, h); }
+}
+
+/* The outer frame (Cocoa coordinates), or the one to come back to while in full screen. */
+int native_window_rect(int *r){
+    @autoreleasepool {
+        NSWindow *w = main_win(); if(!w) return 0;
+        NSRect f = fs_on ? fs_prev : w.frame;
+        r[0] = (int)f.origin.x; r[1] = (int)f.origin.y; r[2] = (int)f.size.width; r[3] = (int)f.size.height; return 1;
+    }
+}
+/* Put the window at a remembered frame, kept on a screen that exists now. */
+void native_window_place(void *sdl_window, const int *r){
+    (void)sdl_window;
+    @autoreleasepool {
+        NSWindow *w = main_win(); if(!w || fs_on) return;
+        NSRect f = NSMakeRect(r[0], r[1], r[2], r[3]), best = NSZeroRect; double area = 0;
+        for(NSScreen *s in NSScreen.screens){
+            NSRect i = NSIntersectionRect(f, s.visibleFrame), vf = s.visibleFrame;
+            if(i.size.width * i.size.height > area){ area = i.size.width * i.size.height; best = vf; }
+        }
+        if(area < 120 * 60){ NSScreen *m = NSScreen.mainScreen ?: NSScreen.screens.firstObject; if(!m) return; best = m.visibleFrame;
+                             f.origin = NSMakePoint(NSMidX(best) - f.size.width / 2, NSMidY(best) - f.size.height / 2); }
+        if(f.size.width > best.size.width) f.size.width = best.size.width;
+        if(f.size.height > best.size.height) f.size.height = best.size.height;
+        if(f.origin.x < best.origin.x) f.origin.x = best.origin.x;
+        if(f.origin.y < best.origin.y) f.origin.y = best.origin.y;
+        if(NSMaxX(f) > NSMaxX(best)) f.origin.x = NSMaxX(best) - f.size.width;
+        if(NSMaxY(f) > NSMaxY(best)) f.origin.y = NSMaxY(best) - f.size.height;
+        [w setFrame:f display:YES];
+    }
+}
+
+/* Full screen the Mac way hides the menu bar, which the programs need. Instead: a borderless window over
+ * everything below the menu bar, with the Dock tucked away. */
+int native_fullscreen_get(void){ return fs_on; }
+void native_fullscreen_set(void *sdl_window, int on){
+    @autoreleasepool {
+        NSWindow *w = main_win(); if(!w || (on ? 1 : 0) == fs_on) return;
+        if(on){
+            fs_prev = w.frame;
+            NSScreen *s = w.screen ?: NSScreen.mainScreen; NSRect f = s.frame, vf = s.visibleFrame;
+            NSRect target = NSMakeRect(f.origin.x, f.origin.y, f.size.width, NSMaxY(vf) - f.origin.y);   /* below the menu bar, over the Dock's place */
+            fs_on = 1;
+            w.contentResizeIncrements = NSMakeSize(1, 1);                                              /* drop the fixed shape */
+            if(sdl_window) SDL_SetWindowBordered((SDL_Window *)sdl_window, SDL_FALSE);
+            NSApp.presentationOptions = NSApplicationPresentationAutoHideDock;
+            [w setFrame:target display:YES];
+        } else {
+            fs_on = 0;
+            NSApp.presentationOptions = NSApplicationPresentationDefault;
+            if(sdl_window) SDL_SetWindowBordered((SDL_Window *)sdl_window, SDL_TRUE);
+            [w setFrame:fs_prev display:YES];
+            if(asp_w) w.contentAspectRatio = NSMakeSize(asp_w, asp_h);
+        }
+    }
 }
 void native_window_ready(void *sdl_window){ (void)sdl_window; native_no_fullscreen(); }
 int native_print_has_sizes(void){ return 1; }

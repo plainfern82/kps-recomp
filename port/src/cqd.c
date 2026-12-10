@@ -956,6 +956,8 @@ static int next_event(int mask_, uint32_t evp, int remove){
         write_event(evp, 8, wins[i].w, 0, 0); if(evp) m68k_w16(evp+14, 0x81);
         if(remove) wins[i].activate = 0; return 1; }
     if(!peek.valid) peek.valid = plat_next_event(&peek.what, &peek.msg, &peek.h, &peek.v);
+    while(peek.valid && peek.what == 4 && !(m68k_r16(0x144) & 0x10))        /* keyUp is only posted when the program has set SysEvtMask ($144) to ask */
+        peek.valid = plat_next_event(&peek.what, &peek.msg, &peek.h, &peek.v);
     if(peek.valid && (mask_ & (1 << peek.what))){
         write_event(evp, peek.what, peek.msg, peek.h, peek.v);
         if(remove) peek.valid = 0; return 1; }
@@ -1520,8 +1522,7 @@ static int trap_one(uint16_t raw, uint16_t w){
     case 0xAA52: fsspec_trap(); return 1;
     case 0xAAA3: movie_file_dialog(); return 1;
     case 0xA800: sound_input_trap(); return 1;
-    case 0xA807: case 0xA803: case 0xA804: case 0xA801: return csound_trap(w);
-    case 0xA805: stub("SndPlay", 10, 2, 0); return 1;
+    case 0xA807: case 0xA803: case 0xA804: case 0xA801: case 0xA805: return csound_trap(w);
     /* ---- File Manager: cfiles.c needs the raw word to tell the HFS forms ---- */
     case 0xA000: case 0xA001: case 0xA002: case 0xA003: case 0xA007: case 0xA008: case 0xA009: case 0xA00A: case 0xA00B:
     case 0xA00C: case 0xA00D: case 0xA010: case 0xA011: case 0xA012: case 0xA013: case 0xA014: case 0xA015:

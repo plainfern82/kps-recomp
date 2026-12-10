@@ -130,6 +130,34 @@ static void under_line(HWND w){                                  /* the 1 pixel 
     RECT r = bar_rect(w); r.top = r.bottom; r.bottom++;
     HDC dc = GetWindowDC(w); FillRect(dc, &r, bar_brush); ReleaseDC(w, dc);
 }
+/* In full screen the window has no caption, and Windows then draws the bar light without asking for the
+ * dark-mode messages, so the bar is painted here (between menu uses; while one is open Windows has it). */
+static int in_menu;
+static void paint_bar(HWND w){
+    static HFONT font; static UINT font_dpi;
+    HMENU m = GetMenu(w); if(!m) return;
+    UINT (WINAPI *getDpi)(HWND) = (UINT (WINAPI *)(HWND))GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
+    BOOL (WINAPI *spi)(UINT, UINT, PVOID, UINT, UINT) = (BOOL (WINAPI *)(UINT, UINT, PVOID, UINT, UINT))GetProcAddress(GetModuleHandleW(L"user32.dll"), "SystemParametersInfoForDpi");
+    UINT dpi = getDpi ? getDpi(w) : 96;
+    if(!font || font_dpi != dpi){
+        NONCLIENTMETRICSW nc = { sizeof nc };
+        if(spi ? spi(SPI_GETNONCLIENTMETRICS, sizeof nc, &nc, 0, dpi) : SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof nc, &nc, 0)){
+            if(font) DeleteObject(font); font = CreateFontIndirectW(&nc.lfMenuFont); font_dpi = dpi; }
+    }
+    RECT wr; GetWindowRect(w, &wr); RECT b = bar_rect(w);
+    HDC dc = GetWindowDC(w); FillRect(dc, &b, bar_brush);
+    HGDIOBJ old = font ? SelectObject(dc, font) : NULL;
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255, 255, 255));
+    for(int i = 0, n = GetMenuItemCount(m); i < n; i++){
+        RECT r; wchar_t t[80] = L"";
+        if(!GetMenuItemRect(w, m, i, &r) || !GetMenuStringW(m, i, t, 80, MF_BYPOSITION)) continue;
+        OffsetRect(&r, -wr.left, -wr.top);
+        DrawTextW(dc, t, -1, &r, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    }
+    if(old) SelectObject(dc, old);
+    ReleaseDC(w, dc);
+    under_line(w);
+}
 /* ---- keep the window the shape of the picture ----
  * The menu bar is added after the window is sized and takes rows from the client area, which left black bars
  * at the sides. Size the whole window so the part below the menu is exactly the picture's shape, and hold that
@@ -143,8 +171,9 @@ static BOOL adjust(RECT *r, HWND w){
     if(forDpi && getDpi) return forDpi(r, st, GetMenu(w) != NULL, ex, getDpi(w));
     return AdjustWindowRectEx(r, st, GetMenu(w) != NULL, ex);
 }
+static int fs_want, fs_max, fs_rect[4]; static HWND fs_hwnd; static LONG_PTR fs_style;   /* full screen: wanted, on this window */
 static void fit(void){
-    if(!window || !asp_w || IsZoomed(window) || IsIconic(window)) return;
+    if(!window || !asp_w || fs_hwnd == window || IsZoomed(window) || IsIconic(window)) return;
     RECT c; GetClientRect(window, &c);
     RECT r = { 0, 0, c.right, c.right * asp_h / asp_w };
     if(!adjust(&r, window)) return;
@@ -180,24 +209,73 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp){
     }
     if(msg == WM_SIZING && asp_w){ keep_shape(wp, (RECT *)lp); return TRUE; }
     LRESULT r = CallWindowProcW(sdl_proc, w, msg, wp, lp);
-    if(dark && (msg == WM_NCPAINT || msg == WM_NCACTIVATE)) under_line(w);
+    if(msg == WM_ENTERMENULOOP) in_menu = 1;
+    if(msg == WM_EXITMENULOOP) in_menu = 0;
+    if(dark && fs_hwnd == w){
+        if(!in_menu && (msg == WM_NCPAINT || msg == WM_NCACTIVATE || msg == WM_EXITMENULOOP || msg == WM_SIZE || msg == WM_WINDOWPOSCHANGED)) paint_bar(w);
+    } else if(dark && (msg == WM_NCPAINT || msg == WM_NCACTIVATE)) under_line(w);
     return r;
 }
 
-/* Where the window is, counting the frame and the menu bar, so the next program's window lands on it. */
+/* Keep a remembered rectangle on a monitor that exists now. */
+static void clamp(int *r){
+    RECT w = { r[0], r[1], r[0] + r[2], r[1] + r[3] };
+    HMONITOR m = MonitorFromRect(&w, MONITOR_DEFAULTTONULL); MONITORINFO mi = { sizeof mi };
+    int seen = 0;
+    if(m && GetMonitorInfoW(m, &mi)){
+        RECT i; seen = IntersectRect(&i, &w, &mi.rcWork) && i.right - i.left >= 120 && i.bottom - i.top >= 60;
+    }
+    if(!seen){ m = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY); GetMonitorInfoW(m, &mi); }
+    RECT a = mi.rcWork;
+    if(r[2] > a.right - a.left) r[2] = a.right - a.left;
+    if(r[3] > a.bottom - a.top) r[3] = a.bottom - a.top;
+    if(!seen){ r[0] = a.left + (a.right - a.left - r[2]) / 2; r[1] = a.top + (a.bottom - a.top - r[3]) / 2; }
+    if(r[0] + r[2] > a.right) r[0] = a.right - r[2];
+    if(r[1] + r[3] > a.bottom) r[1] = a.bottom - r[3];
+    if(r[0] < a.left) r[0] = a.left;
+    if(r[1] < a.top) r[1] = a.top;
+}
+
+/* Where the window is, counting the frame and the menu bar, so the next program's window lands on it.
+ * In full screen, where it will go back to. */
 int native_window_rect(int *r){
+    if(fs_hwnd && fs_hwnd == window){ memcpy(r, fs_rect, sizeof fs_rect); return 1; }
     RECT w; if(!window || !GetWindowRect(window, &w)) return 0;
+    if(IsZoomed(window)){ WINDOWPLACEMENT p = { sizeof p }; if(GetWindowPlacement(window, &p)) w = p.rcNormalPosition; }
     r[0] = w.left; r[1] = w.top; r[2] = w.right - w.left; r[3] = w.bottom - w.top; return 1;
 }
-void native_window_place(void *sdl_window, const int *r){
+void native_window_place(void *sdl_window, const int *r0){
+    int r[4]; memcpy(r, r0, sizeof r); clamp(r);
     SDL_SysWMinfo info; SDL_VERSION(&info.version);
     if(SDL_GetWindowWMInfo((SDL_Window *)sdl_window, &info) && info.subsystem == SDL_SYSWM_WINDOWS)
         SetWindowPos(info.info.win.window, NULL, r[0], r[1], r[2], r[3], SWP_NOZORDER | SWP_NOACTIVATE);
 }
+/* Full screen that keeps the menu bar: no caption or frame, the whole monitor, the Win32 menu still set. */
+int native_fullscreen_get(void){ return fs_want; }
+void native_fullscreen_set(void *sdl_window, int on){
+    (void)sdl_window; fs_want = on ? 1 : 0;
+    if(!window) return;
+    if(on && fs_hwnd != window){
+        fs_max = IsZoomed(window) != 0; if(fs_max) ShowWindow(window, SW_RESTORE);
+        RECT w; GetWindowRect(window, &w);
+        fs_rect[0] = w.left; fs_rect[1] = w.top; fs_rect[2] = w.right - w.left; fs_rect[3] = w.bottom - w.top;
+        MONITORINFO mi = { sizeof mi }; GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi);
+        fs_style = GetWindowLongPtrW(window, GWL_STYLE); fs_hwnd = window;
+        SetWindowLongPtrW(window, GWL_STYLE, (fs_style & ~(LONG_PTR)(WS_OVERLAPPEDWINDOW)) | WS_POPUP);
+        SetWindowPos(window, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        SetForegroundWindow(window);                       /* so the taskbar steps aside */
+    } else if(!on && fs_hwnd == window){
+        fs_hwnd = NULL;
+        SetWindowLongPtrW(window, GWL_STYLE, fs_style);
+        SetWindowPos(window, NULL, fs_rect[0], fs_rect[1], fs_rect[2], fs_rect[3], SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+        if(fs_max) ShowWindow(window, SW_MAXIMIZE);
+    }
+}
 void native_window_ready(void *sdl_window){
     SDL_SysWMinfo info; SDL_VERSION(&info.version);
     if(!SDL_GetWindowWMInfo((SDL_Window *)sdl_window, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return;
-    window = info.info.win.window;
+    window = info.info.win.window; fs_hwnd = NULL;       /* a new window is never in full screen yet */
     SDL_SetWindowsMessageHook((SDL_WindowsMessageHook)hook, NULL);
     if(!bar_brush){ bar_brush = CreateSolidBrush(RGB(43, 43, 43)); hot_brush = CreateSolidBrush(RGB(70, 70, 70)); }
     sdl_proc = (WNDPROC)SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)proc);   /* every new window */

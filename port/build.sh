@@ -12,7 +12,9 @@ apps="$*"
 [ -n "$apps" ] || apps=$(grep -v '^#' apps.txt | while IFS='|' read -r n disc dir gen; do [ -d "$gen" ] && echo $n; done)
 mkdir -p build/obj
 SDLC=$(pkg-config --cflags sdl2); SDLL=$(pkg-config --libs sdl2)
-FLAGS="-std=gnu11 -O1 -g -w -Werror=implicit-function-declaration -I$MR/include -DMACRECOMP_SDL -DMACRECOMP_NO_TRAP_STUB -DQD_W=640 -DQD_H=480 -Isrc -I$MR/runtime"
+BUILD_ID=$(git -C "$K" rev-parse --short HEAD 2>/dev/null) || BUILD_ID=dev
+[ "$BUILD_ID" = dev ] || { [ -z "$(git -C "$K" status --porcelain --untracked-files=no 2>/dev/null)" ] || BUILD_ID="$BUILD_ID+"; }
+FLAGS="-std=gnu11 -O1 -g -w -Werror=implicit-function-declaration -I$MR/include -DMACRECOMP_SDL -DMACRECOMP_NO_TRAP_STUB -DQD_W=640 -DQD_H=480 -DKP_BUILD_ID=\"$BUILD_ID\" -Isrc -I$MR/runtime"
 if [ -n "$win" ]; then
   SDLC=$(echo "$SDLC" | sed 's/-Dmain=SDL_main//')
   SDLL=-lSDL2
@@ -28,7 +30,7 @@ if [ -n "$win" ]; then
     -lgdi32 -luser32 -lole32 -lshell32 -lcomdlg32 -luuid -Wl,--export-all-symbols,--out-implib,build/obj/libkpcore.a -o build/kpcore.dll
 fi
 objs=
-for f in src/cqd.c src/cplat.c src/csound.c src/cfiles.c $MR/runtime/m68k.c $MR/runtime/toolbox.c $MR/runtime/dialog.c $MR/runtime/textedit.c; do
+for f in src/cqd.c src/cplat.c src/cversion.c src/cwindow.c src/csound.c src/cfiles.c $MR/runtime/m68k.c $MR/runtime/toolbox.c $MR/runtime/dialog.c $MR/runtime/textedit.c; do
   o=build/obj/$(basename "$f").o; clang $FLAGS -c "$f" -o "$o"; objs="$objs $o"
 done
 for app in $apps; do

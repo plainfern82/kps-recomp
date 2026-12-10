@@ -13,7 +13,8 @@
 
 #define OUT_HZ  44100
 #define RATE22K 22254.545454   /* rateCmd and freqCmd are relative to this */
-#define NCHAN   4
+#define NCHAN   5
+#define NALLOC  4              /* channels SndNewChannel hands out; the last is SndPlay's own */
 #define QLEN    64
 
 typedef struct { uint8_t *pcm; uint32_t len, loop0, loop1; double hz; int note; } Sample;
@@ -214,7 +215,7 @@ int csound_trap(uint16_t w){
     case 0xA807: {                       /* SndNewChannel(var chan, synth, init, userRoutine) */
         uint32_t fn = pop32(); SP += 6; uint32_t chp = pop32();
         Chan *c = NULL;
-        for(int i = 0; i < NCHAN && !c; i++) if(!ch[i].guest) c = &ch[i];
+        for(int i = 0; i < NALLOC && !c; i++) if(!ch[i].guest) c = &ch[i];
         if(!dev || !c){ ret_err(-204); return 1; }
         uint32_t guest = m68k_r32(chp);
         if(!guest) guest = m68k_r32(mr_new_handle(1088));
@@ -239,6 +240,27 @@ int csound_trap(uint16_t w){
         uint32_t rec = pop32(); Chan *c = find(pop32());
         if(c) command(c, rec, 0);
         ret_err(c ? 0 : -205); return 1; }
+    case 0xA805: {                       /* SndPlay(chan, sndHdl, async): a whole 'snd ' resource */
+        SP += 2; uint32_t h = pop32(); uint32_t chp = pop32();
+        uint32_t p = h ? m68k_r32(h) : 0;
+        if(!dev || !p){ ret_err(-204); return 1; }
+        Chan *c = find(chp);
+        if(!c) c = &ch[NCHAN - 1];
+        int fmt = m68k_r16(p), off = fmt == 1 ? 4 + 6 * m68k_r16(p + 2) : 4;
+        int n = m68k_r16(p + off); off += 2;
+        for(int i = 0; i < n; i++, off += 8){
+            int cmd = m68k_r16(p + off) & 0x7FFF;
+            if(cmd != 80 && cmd != 81) continue;
+            Cmd k; memset(&k, 0, sizeof k); k.cmd = cmd; k.p2 = p + m68k_r32(p + off + 4);
+            k.s = read_header(k.p2);
+            if(logging) fprintf(stderr, "[snd] SndPlay %u len=%u hz=%.0f\n", cmd, k.s.len, k.s.hz);
+            SDL_LockAudioDevice(dev);
+            if(!c->guest){ memset(c, 0, sizeof *c); c->amp = 255; c->guest = 1; }
+            k.cmd = 81; { Cmd q = { .cmd = 3 }; execute(c, &q); }
+            execute(c, &k); drop(&k.s);
+            SDL_UnlockAudioDevice(dev);
+        }
+        ret_err(0); return 1; }
     default: return 0;
     }
 }
