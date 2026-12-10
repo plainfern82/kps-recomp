@@ -1139,6 +1139,32 @@ static void stub(const char *what, int nargs, int rsize, uint32_t result){
 }
 
 static int trap_one(uint16_t raw, uint16_t w);
+/* Vertical-blanking tasks: records the program installed (qType 1, vblAddr at +6,
+ * vblCount at +10). The Mac ran them from the 60 Hz interrupt; here they run from the clock
+ * hook, once per tick that has passed. */
+static uint32_t vbl_task[8]; static uint32_t vbl_last;
+static void vbl_install(uint32_t rec){
+    for(int i = 0; i < 8; i++) if(vbl_task[i] == rec) return;
+    for(int i = 0; i < 8; i++) if(!vbl_task[i]){ vbl_task[i] = rec; if(!vbl_last) vbl_last = plat_ticks(); return; }
+}
+static void vbl_remove(uint32_t rec){ for(int i = 0; i < 8; i++) if(vbl_task[i] == rec) vbl_task[i] = 0; }
+static void vbl_run(uint32_t now){
+    static int inside;
+    if(inside || now == vbl_last) return;
+    uint32_t n = now - vbl_last; vbl_last = now;
+    if(n > 4) n = 4;
+    inside = 1;
+    for(int i = 0; i < 8; i++) for(uint32_t k = 0; k < n && vbl_task[i]; k++){
+        uint32_t rec = vbl_task[i], fn = m68k_r32(rec + 6); int16_t cnt = (int16_t)m68k_r16(rec + 10);
+        if(!fn) break;
+        if(cnt > 1){ m68k_w16(rec + 10, (uint16_t)(cnt - 1)); continue; }
+        __typeof__(M) saved = M;
+        M.a[0] = rec;
+        m68k_call(fn);
+        M = saved;
+    }
+    inside = 0;
+}
 static int trap(uint16_t raw, uint16_t w){
     if(scrap_trap(w)) return 1;
     if(dialog_trap(w)) return 1;
@@ -1571,7 +1597,8 @@ static int trap_one(uint16_t raw, uint16_t w){
     case 0xA027: if(M.d[0] > M.memsize){          /* ReallocHandle. A nonsense size means the program's */
             fprintf(stderr, "ReallocHandle: impossible size %08x - program state is corrupt\n", M.d[0]); abort(); }  /* memory is damaged: stop, rather than recurse */
         { uint32_t h = M.a[0], n = M.d[0], p = mr_alloc(n ? n : 4); m68k_w32(h, p); M.d[0] = p ? 0 : -108; } return 1;
-    case 0xA06F: case 0xA070: M.d[0] = 0; return 1;
+    case 0xA06F: vbl_install(M.a[0]); M.d[0] = 0; return 1;                       /* a vertical-blanking task (SlideShow's clock) */
+    case 0xA070: vbl_remove(M.a[0]); M.d[0] = 0; return 1;
     case 0xA9A6: (void)pop32(); ret16(0); return 1;
     case 0xA9A7: SP += 6; return 1;
     case 0xA9AB: { uint32_t nm = pop32(); int id = pops(); uint32_t type = pop32(), h = pop32();   /* AddResource */
@@ -1599,7 +1626,9 @@ static int trap_one(uint16_t raw, uint16_t w){
 static uint32_t tick_source(void){
     static unsigned n;
     if(!(++n & 1023)){ plat_pump(); plat_present(); }
-    return plat_ticks();
+    uint32_t now = plat_ticks();
+    vbl_run(now);
+    return now;
 }
 void cqd_init(void){
     init_screen();

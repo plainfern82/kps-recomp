@@ -71,7 +71,7 @@ static void bar_titles(int lit){
     for(int i = 0; i < nbar; i++){
         Menu *m = &menus[bar[i]];
         m->x0 = x - 7;
-        if((unsigned char)m->title[0] == 0x14){                  /* the apple menu */
+        if((unsigned char)m->title[0] == 0x14 || (unsigned char)m->title[0] == 0xF0){   /* $F0: the apple in Small Kids Mode's menu */                  /* the apple menu */
             static const uint16_t apple[12] = { 0x030, 0x060, 0x39C, 0x7FE, 0x7FC, 0xFF8, 0xFF8, 0xFFC, 0x7FE, 0x7FE, 0x3FC, 0x198 };
             for(int r = 0; r < 12; r++) for(int c = 0; c < 12; c++)
                 if(apple[r] & (0x800 >> c)) m68k_w8(g_screen + (4 + r) * QD_W + x + c, 255);
@@ -272,7 +272,7 @@ static void native_copy(NMenu *out, int *count, const Menu *m, int nested){
     NMenu *n = &out[(*count)++];
     memset(n, 0, sizeof *n);
     snprintf(n->title, sizeof n->title, "%s", m->title);
-    n->on = m->on; n->nested = nested; n->apple = (unsigned char)m->title[0] == 0x14;
+    n->on = m->on; n->nested = nested; n->apple = (unsigned char)m->title[0] == 0x14 || (unsigned char)m->title[0] == 0xF0;   /* $F0 is Small Kids Mode's apple */
     n->n = m->n;
     for(int i = 1; i <= m->n; i++){
         NItem *it = &n->it[i - 1];

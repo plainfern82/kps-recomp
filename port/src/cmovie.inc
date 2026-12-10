@@ -139,6 +139,7 @@ static void mov_draw(Movie_ *m){
     clip_done(); free(clip.m);
     set_port(keep);
     m->shown = f;
+    if(getenv("KPMOVIE")) fprintf(stderr, "[movie] frame %d/%d\n", f, m->nframes);
 }
 
 static void mov_dispose(Movie_ *m){
@@ -190,7 +191,7 @@ static void quicktime_trap(void){
     case 0x0D: { MOV; if(m) mov_seek(m, 0); } break;
     case 0x0E: { MOV; if(m) mov_seek(m, mov_duration(m)); } break;
     case 0xDD: { MOV; int done_ = !m || (m->rate < 0 ? mov_time(m) <= 0 : mov_time(m) >= mov_duration(m)); retbool(done_); } break;
-    case 0x05: { (void)pop32(); MOV; if(m && (int)(mov_time(m) / MPERF) != m->shown) mov_draw(m); plat_present(); } break;   /* MoviesTask */
+    case 0x05: { (void)pop32(); MOV; if(getenv("KPMOVIE") && m){ static int k; if(k++ % 20000 == 0) fprintf(stderr, "[movie] task t=%.0f playing=%d rate=%g\n", mov_time(m), m->playing, m->rate); } if(m && (int)(mov_time(m) / MPERF) != m->shown) mov_draw(m); plat_present(); } break;   /* MoviesTask */
     case 0x1F: { MOV; if(m) mov_draw(m); ret16(0); } break;                              /* UpdateMovie */
     case 0x2B: { MOV; ret32(m ? mov_duration(m) : 0); } break;
     case 0x29: { MOV; (void)m; ret32(MSCALE); } break;

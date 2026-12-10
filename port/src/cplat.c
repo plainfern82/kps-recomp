@@ -6,6 +6,7 @@
 #include "macrecomp/toolbox.h"
 #include "macrecomp/m68k.h"
 #include "cqd.h"
+int kpwin_present(void *ren, void *tex, const uint32_t *frame, int y0, int h);
 void cversion_draw(uint32_t *frame);   /* cversion.c: the build id on the Studio About box */
 #include "cnative.h"
 #include "host.h"
@@ -170,20 +171,23 @@ void plat_present(void){
     SDL_UpdateTexture(tex, NULL, frame, QD_W * 4);
     SDL_Rect part = { 0, strip, QD_W, QD_H - strip };
     kpwin_frame(ren, tex);
-    SDL_RenderClear(ren); SDL_RenderCopy(ren, tex, &part, NULL); SDL_RenderPresent(ren);
+    if(kpwin_present(ren, tex, frame, strip, QD_H - strip)) SDL_RenderPresent(ren);      /* cwindow.c: pattern in the side bars */
+    else { SDL_RenderClear(ren); SDL_RenderCopy(ren, tex, &part, NULL); SDL_RenderPresent(ren); }
     static uint32_t last_shot; const char *s = getenv("MRSHOT");
     if(s && now - last_shot > 500){ last_shot = now; write_ppm(s); }
 }
 
+#define CLX(x) ((x) < 0 ? 0 : (x) >= QD_W ? QD_W - 1 : (x))
 void plat_pump(void){
     SDL_Event e;
     while(SDL_PollEvent(&e)){
         if(e.type == SDL_QUIT) ask_to_quit();
-        else if(e.type == SDL_MOUSEMOTION){ mx = e.motion.x; my = e.motion.y + strip; }
+        else if(e.type == SDL_MOUSEMOTION){ mx = CLX(e.motion.x); my = e.motion.y + strip; }
         else if(e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT){
+            if(e.button.x < 0 || e.button.x >= QD_W) continue;       /* a click in the side bars */
             mx = e.button.x; my = e.button.y + strip; mdown = 1; evpush(1, 0, mx, my); }
         else if(e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT){
-            mx = e.button.x; my = e.button.y + strip; mdown = 0; evpush(2, 0, mx, my); }
+            mx = CLX(e.button.x); my = e.button.y + strip; mdown = 0; evpush(2, 0, mx, my); }
         else if(e.type == SDL_TEXTINPUT){
             unsigned char c = (unsigned char)e.text.text[0];
             if(c >= 32 && c < 127 && !(SDL_GetModState() & (KMOD_GUI | KMOD_CTRL))) evpush(3, c | last_kc << 8, mx, my);

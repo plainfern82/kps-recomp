@@ -150,7 +150,17 @@ static void panel_open(int ntypes, uint32_t typelist, uint32_t reply, const char
     char from[1200];
     if(last[movies][0]) snprintf(from, sizeof from, "%s", last[movies]);
     else if(movies) snprintf(from, sizeof from, "%s/%s", full, start);
-    else snprintf(from, sizeof from, "%s", mine);
+    else {
+        snprintf(from, sizeof from, "%s", mine);
+        int any = 0; DIR *md = opendir(mine);                      /* nothing of the user's yet: start at the disc's */
+        for(struct dirent *e; md && (e = readdir(md)); ) if(e->d_name[0] != '.'){ any = 1; break; }
+        if(md) closedir(md);
+        if(!any){
+            char demo[1300]; snprintf(demo, sizeof demo, "%s/DEMO Slide Shows", full);
+            struct stat st;
+            snprintf(from, sizeof from, "%s", type_wanted("KpSi", ntypes, typelist) && !stat(demo, &st) ? demo : full);
+        }
+    }
 
     char got[1100], name[64] = "", type[5] = "";
     for(;;){
@@ -226,8 +236,25 @@ static void sf_put(uint32_t prompt, uint32_t orig, uint32_t reply){
     reply_with(reply, ok, dir, name, "PICT");
 }
 
+/* Does a folder hold a file of a wanted type (or, with folders=1, any folder)? */
+static int sf_has(int dir, int ntypes, uint32_t typelist, int folders){
+    int id, isdir; char nm[64], ty[5];
+    for(int i = 1; fs_list(dir, i, nm, ty, &isdir, &id); i++){
+        if(isdir){ if(folders) return 1; continue; }
+        for(int t = 0; t < ntypes; t++) if(type_wanted(ty, 1, typelist + 4 * t)) return 1;
+    }
+    return 0;
+}
+
 static void sf_get(int ntypes, uint32_t typelist, uint32_t reply){
     if(!sf_dir) sf_dir = fs_user_dir();
+    if(ntypes > 0 && !sf_has(sf_dir, ntypes, typelist, 1)){   /* nothing to open where it was last: go where something is */
+        int id, isdir; char nm[64], ty[5];
+        sf_dir = sf_has(fs_user_dir(), ntypes, typelist, 0) ? fs_user_dir() : fsRootDirID;
+        if(sf_dir == fsRootDirID && type_wanted("KpSi", ntypes, typelist))
+            for(int i = 1; fs_list(fsRootDirID, i, nm, ty, &isdir, &id); i++)
+                if(isdir && !strcmp(nm, "DEMO Slide Shows")) sf_dir = id;
+    }
     Rect b = mkr(70, 160, 390, 480), up = mkr(86, 400, 106, 464), list = mkr(112, 176, 112 + SF_ROWS * 18 + 2, 464),
          cancel = mkr(352, 280, 372, 364), open = mkr(352, 380, 372, 464),
          prev = mkr(352, 176, 372, 208), next = mkr(352, 216, 372, 248);
@@ -257,7 +284,7 @@ static void sf_get(int ntypes, uint32_t typelist, uint32_t reply){
             text_at(184, list.top + 13 + r * 18, line);
             if(top + r == sel) draw_shape(rect_shape(mkr(list.top + 1 + r * 18, list.left + 1, list.top + 19 + r * 18, list.right - 1)), V_INVERT, NULL);
         }
-        if(!n) text_at(184, list.top + 13, "(no pictures yet)");
+        if(!n) text_at(184, list.top + 13, sf_dir == fs_user_dir() ? "(no pictures yet)" : "(nothing here)");
         if(n > SF_ROWS){ button(prev, "<", 0); button(next, ">", 0); }
         button(cancel, "Cancel", 0);
         button(open, "Open", 1);
@@ -328,6 +355,11 @@ static void standard_file(void){
         if(sel == 4) SP += 6;
         reply = pop32(); SP += 4; types = pop32(); ntypes = pops(); SP += 12;
     } else { fprintf(stderr, "[stub] Pack3 %d\n", sel); return; }
+    if(getenv("KPFILES")){
+        fprintf(stderr, "[sf] sel %d ntypes %d:", sel, ntypes);
+        for(int t = 0; t < ntypes && t < 8; t++) fprintf(stderr, " %.4s", (char[4]){(char)(m68k_r32(types+4*t)>>24),(char)(m68k_r32(types+4*t)>>16),(char)(m68k_r32(types+4*t)>>8),(char)m68k_r32(types+4*t)});
+        fprintf(stderr, "\n");
+    }
     if(native_dialogs_on("KPPANEL")){
         if(sel & 1) panel_save(prompt, orig, reply); else panel_open(ntypes, types, reply, NULL);
         return;
